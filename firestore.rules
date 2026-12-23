@@ -27,7 +27,7 @@ service cloud.firestore {
 
     function isSafeOwnProfileUpdate(userId) {
       return isOwner(userId)
-        && !request.resource.data.diff(resource.data).changedKeys().hasAny([
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
           "approved",
           "role",
           "admin",

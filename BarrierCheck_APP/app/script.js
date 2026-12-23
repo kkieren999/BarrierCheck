@@ -356,6 +356,7 @@ function showInspectionSyncStatus() {
 }
 
 function resetInspectionSession() {
+  resetBarrierAssistant();
   clearTimeout(currentInspectionSaveTimer);
   currentInspectionSaveTimer = null;
   inspectionSaves.forEach(function (job) { clearTimeout(job.timer); });
@@ -1256,7 +1257,66 @@ function updateWorkflowBodyClasses(tabName) {
   document.body.classList.toggle("inspection-active", !onHome && inspectionStarted);
 }
 
+// Ask BarrierAI is a transient view outside the saved inspection and report.
+var barrierReturnPoint = null;
+var barrierCheckReady = false;
+
+function initialiseBarrierAppCheck() {
+  var config = window.BarrierAIConfig;
+  if (!config || !config.enabled || !config.siteKey || !window.firebase.appCheck) return;
+  try {
+    firebase.appCheck().activate(config.siteKey, true);
+    barrierCheckReady = true;
+  } catch (_) {
+    // Keep inspections and local source search usable if attestation is unavailable.
+    barrierCheckReady = false;
+  }
+}
+
+function barrierAIAvailable() {
+  return Boolean(barrierCheckReady && firebaseFunctions && firebaseUser && firebaseApproved && firebaseBillingActive);
+}
+
+function barrierMeasurements() {
+  if (!currentInspectionId || !inspectionStarted) return [];
+  var permitted = new Set([
+    "fenceHeight", "fenceGroundClearance", "fenceApertureSize", "nczDistance",
+    "retainingWallHeight", "retainingWallDistance", "boundaryFenceHeight", "waterBarrierDepth",
+    "waterBarrierWidth", "gateGapUnder", "gateLatchHeight", "gateLatchRailHeight", "gateLatchDrop", "gateLatchShieldGap"
+  ]);
+  var results = new Set();
+  qsa('.form-page input[type="number"][data-save]').forEach(function (input) {
+    if (permitted.has(input.name) && !input.disabled && !input.closest("[hidden]") &&
+        /^\d{1,6}(?:\.\d{1,3})?$/.test(input.value)) {
+      results.add(input.name + ": " + input.value + " mm");
+    }
+  });
+  return Array.from(results);
+}
+
+function resetBarrierAssistant() {
+  barrierReturnPoint = null;
+  if (window.BarrierAI) window.BarrierAI.reset();
+}
+
+function returnFromBarrierAI() {
+  var point = barrierReturnPoint;
+  if (!point || !inspectionStarted || currentTab !== "ask" || point.job !== currentInspectionId) return;
+  showTab(point.tab);
+}
+
 function showTab(tabName) {
+  var previous = currentTab;
+  if (tabName === "ask") {
+    if (previous === "ask" || !window.BarrierAI || !inspectionStarted || !currentInspectionId ||
+        !firebaseUser || !firebaseApproved || !profileCompleted || !firebaseBillingActive || downloadModeActive) return;
+    flushCurrentInspectionSave();
+    barrierReturnPoint = { job: currentInspectionId, tab: previous, scroll: window.scrollY };
+  }
+  var restore = previous === "ask" && barrierReturnPoint &&
+    barrierReturnPoint.tab === tabName && barrierReturnPoint.job === currentInspectionId ? barrierReturnPoint : null;
+  if (previous === "ask" && window.BarrierAI) window.BarrierAI.leave();
+  if (tabName === "home") resetBarrierAssistant();
   if (tabName === "home" || tabName === "summary") {
     flushCurrentInspectionSave();
   }
@@ -1278,12 +1338,18 @@ function showTab(tabName) {
   }
 
   updateWorkflowBodyClasses(tabName);
+  document.body.classList.toggle("on-ask", tabName === "ask");
   updateNavLock();
-  window.scrollTo(0, 0);
+  window.scrollTo(0, restore ? restore.scroll : 0);
+  if (tabName === "ask") window.BarrierAI.enter(previous);
 }
 
 function updateNavLock() {
+  var showAssistant = Boolean(window.BarrierAI && window.BarrierSearch && window.BarrierSources &&
+    inspectionStarted && currentInspectionId && firebaseUser && firebaseApproved && firebaseBillingActive && profileCompleted);
+  document.body.classList.toggle("ask-enabled", showAssistant);
   qsa(".tab").forEach(function (tab) {
+    if (getTabName(tab) === "ask") tab.hidden = !showAssistant;
     var locked = !inspectionStarted || !profileCompleted || !firebaseBillingActive;
     tab.classList.toggle("locked", locked);
     tab.disabled = locked;
@@ -1306,6 +1372,7 @@ function prepareBlankDropdowns(root) {
 }
 
 function clearFormForNewInspection() {
+  resetBarrierAssistant();
   flushCurrentInspectionSave();
   currentRemovedSections = [];
   if (window.resetBarrierLayoutState) window.resetBarrierLayoutState();
@@ -6613,6 +6680,7 @@ function initFirebase() {
 
   try {
     firebaseApp = firebase.initializeApp(FIREBASE_CONFIG);
+    initialiseBarrierAppCheck();
     firebaseAuth = firebase.auth();
     firebaseDb = firebase.firestore();
     firebaseStorage = firebase.storage ? firebase.storage() : null;

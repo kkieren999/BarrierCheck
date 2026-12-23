@@ -5,13 +5,16 @@
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
 <title>BarrierCheck Pool Inspection Software</title>
-<link href="./styles.css?v=20261223qld3" rel="stylesheet"/>
+<link href="./styles.css?v=20261223ai1" rel="stylesheet"/>
+<link href="./ask-ai.css?v=20261223ai1" rel="stylesheet"/>
 <script defer="" src="https://www.gstatic.com/firebasejs/10.13.2/firebase-app-compat.js"></script>
+<script defer="" src="https://www.gstatic.com/firebasejs/10.13.2/firebase-app-check-compat.js"></script>
 <script defer="" src="https://www.gstatic.com/firebasejs/10.13.2/firebase-auth-compat.js"></script>
 <script defer="" src="https://www.gstatic.com/firebasejs/10.13.2/firebase-firestore-compat.js"></script>
 <script defer="" src="https://www.gstatic.com/firebasejs/10.13.2/firebase-storage-compat.js"></script>
 <script defer="" src="https://www.gstatic.com/firebasejs/10.13.2/firebase-functions-compat.js"></script>
-<script defer src="./script.js?v=20261223qld3"></script>
+<script defer src="../../functions/ask-config.js?v=20261223ai1"></script>
+<script defer src="./script.js?v=20261223ai1"></script>
 <script defer src="./qld-physical.js?v=20261223qld3"></script>
 <script defer src="./inspection-streamline.js?v=20261223qld3"></script>
 <script defer src="./address-autocomplete-layout-fix.js?v=20261223qld3"></script>
@@ -22,10 +25,13 @@
 <script defer src="./report-logic-bank.js?v=20261223qld3"></script>
 <script defer src="./customer-report-v2.js?v=20261223qld3"></script>
 <script defer src="./firebase-config.js?v=20261223qld3"></script>
-<script defer src="./app-access-override.js?v=20261223qld3"></script>
+<script defer src="./app-access-override.js?v=20261223ai1"></script>
 <script defer src="./runtime-fixes.js?v=20261223qld3"></script>
 <script defer src="./inspection-archive.js?v=20261223qld3"></script>
 <script defer src="./irongate-import.js?v=20261223qld3"></script>
+<script defer src="../../functions/ask-sources.js?v=20261223ai1"></script>
+<script defer src="../../functions/ask-search.js?v=20261223ai1"></script>
+<script defer src="./ask-ai.js?v=20261223ai1"></script>
 </head>
 <body class="auth-checking">
 <div class="app-shell">
@@ -1247,6 +1253,7 @@
 </section>
 
 
+<section class="page" id="ask" aria-label="Ask BarrierAI"></section>
 <section class="page form-page" id="summary">
 <div class="section-card summary-tab-card" data-section="summary">
 <div class="section-heading">
@@ -1345,6 +1352,13 @@
 <img alt="" loading="lazy" decoding="async" src="./assets/icons/safety.png"/>
 <span>Safety</span>
 </button>
+<button class="tab" data-tab="ask" type="button" aria-label="Ask BarrierAI" aria-controls="ask" hidden>
+<svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+<path d="M21 4H7a4 4 0 0 0-4 4v10a4 4 0 0 0 4 4h2v4l6-4h6a4 4 0 0 0 4-4V8a4 4 0 0 0-4-4Z"/>
+<path d="M11 10a3.1 3.1 0 1 1 4.3 2.8c-.9.42-1.3.9-1.3 1.8M14 18h.01"/>
+</svg>
+<span>Ask AI</span>
+</button>
 </nav>
 
 <div id="settingsOverlay" class="modal-overlay settings-overlay" hidden>
@@ -1385,7 +1399,7 @@
       <div class="settings-cloud-card legal-card">
         <strong>Legal & Support</strong>
         <nav class="settings-legal-links" aria-label="Legal and support links">
-          <a href="./privacy.html" target="_blank" rel="noopener">Privacy Policy</a>
+          <a href="/privacy/" target="_blank" rel="noopener">Privacy Policy</a>
           <a href="./terms.html" target="_blank" rel="noopener">Terms of Service</a>
           <a href="./refunds.html" target="_blank" rel="noopener">Refund Policy</a>
           <a href="./contact.html" target="_blank" rel="noopener">Contact Support</a>
