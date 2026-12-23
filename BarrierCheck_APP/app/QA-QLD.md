@@ -1,0 +1,43 @@
+# Queensland inspection updates
+
+The rule set is pending inspector review. This is a customer guide and record-keeping aid. An inspector remains responsible for assessing the property, documenting reasons and issuing the appropriate official documents.
+
+## Running the tests
+
+Run these commands from `BarrierCheck_APP/app` with Node.js 22 or later. The suite uses the built-in test runner, simulated forms and storage, and no production credentials.
+
+```sh
+node rules/sync-bank.cjs --check
+node --test tests/*.cjs
+```
+
+Edit the JSON in `rules/qld-pool-safety-2024.json` and bump its version when changing requirements. Run `node rules/sync-bank.cjs` to regenerate the offline copy in `script.js`. Commit both changes. The 2024 filename is retained for compatibility. The rule version in the file and on each snapshot identifies the checks used.
+
+## What changed
+
+| Review entries | Behaviour and files |
+| --- | --- |
+| 01–04, 07–08 | `qld-physical.js`, the rule bank, `inspection-question-rules.js` and templates check related measurements together. Verify mesh restraints and aperture, linked boundary height and side, water barrier continuity and width, alternate releases, changed NCZ answers, holding tank protection and designated access. |
+| 05–06 | `inspection-streamline.js` preserves enclosure and building checks. Every selected component needs its own assessment. Removal records a reason with the old answers and evidence. |
+| 09–12 | `qld-workflow.js` reconciles scope, completion, CPR, failed checks and outcome. `script.js` tracks progress separately. Administrative responses and referrals appear separately. A proposed Pass is never sufficient on its own. |
+| 13–14 | `customer-report-v2.js` and `report-logic-bank.js` keep structure identity, measurements and evidence with findings. The app checks the current record again before final printing. Browser print outside the final print action produces a draft guide. |
+| 15–16 | `script.js` captures upload ownership before compression and keeps separate save queues. Wait for confirmation before closing the page. Failed writes can be retried while the tab remains open. |
+| 17–19 | Details records property scope, approvals and other pools. Safety records outcome reasons, urgent council action, official references and follow-up. Confirm public holidays and local dates manually. Reminders are shown in the app. They do not send notices or issue Form 23 or Form 26. |
+| 20 | Open Records on a saved job for private attachments and export. The final print action stores a versioned guide and checklist. Confirm an independent archive before deletion. The acknowledgement does not impose a server-side retention lock. |
+
+## Release checks
+
+1. Review the adopted editions of AS 1926.1 and AS 1926.2, including the applicable amendments and Queensland modifications, with a licensed Queensland inspector. Test any approved exceptions separately. Recording an approval cannot cancel a measured failure automatically.
+2. Use a test account and isolated data to run single and multiple pool inspections, an older record with missing fields, a direct outdoor door, a qualifying indoor doorset, a boundary fence at 1,799 and 1,800 mm, 13 and 14 mm mesh openings, and a permanent water barrier at 300 and 301 mm. Inspectors must verify all other applicable conditions.
+3. Save, close and reopen. Switch NCZ sides, leave a selected window blank, fail one gate, then add a second failing gate with the same name. Verify both records after removing a different gate. Try a missing CPR sign, a specialist referral, a changed outcome and a manual report item. Confirm incomplete and inconsistent guides stay in draft.
+4. Test slow and interrupted uploads across two jobs. Verify sign-out, retry, print preview, native printing, report history, ZIP extraction and both deletion prompts using disposable records. Confirm the Storage bucket permits authenticated listing, writes and browser downloads from the deployed origin, including CORS for GET. Keep access private. A partial export marked INCOMPLETE needs the missing files before it can be relied on.
+5. Review existing records for earlier omissions, wrong photos or previously merged findings. New validation cannot recover missing historical evidence. Original data is assessed when a job is opened. New assessment fields must be completed manually. No bulk migration or Firebase backend changes are included.
+6. Merging to main publishes the static site. Test desktop and mobile browsers first. Preserve exports before rolling back because an older build does not understand the new record fields.
+
+## References
+
+- [Building Act 1975](https://www.legislation.qld.gov.au/view/whole/html/inforce/current/act-1975-011), especially ss 246AA–246AD, 246AW and 246BF
+- [Building Regulation 2021](https://www.legislation.qld.gov.au/view/whole/html/inforce/current/sl-2021-0126), s 13
+- [QDC MP 3.4](https://www.housing.qld.gov.au/__data/assets/pdf_file/0015/4812/qdcmp3.4swimmingpoolbarriers.pdf), P1, A1 and Schedule 1
+- [Guideline for pool safety inspectors](https://www.housing.qld.gov.au/__data/assets/pdf_file/0035/58985/guideline-pool-safety-inspsecter-swimming-pool-safety.pdf)
+- [QBCC Code of Conduct](https://qbcc.qld.gov.au/sites/default/files/2021-09/publication-pool-safety-inspector-code-conduct.pdf) and [record keeping](https://www.qbcc.qld.gov.au/sites/default/files/documents/guide-psi-record-keeping.pdf)

@@ -65,6 +65,7 @@
   };
 
   window.signOutCurrentUser = function () {
+    if (!canExitInspectionSession()) return;
     if (!firebaseAuth) {
       topNavigate("/app/login/");
       return;
@@ -75,7 +76,7 @@
   };
 
   window.startNewInspection = function () {
-    if (startingInspection) return;
+    if (startingInspection || !inspectionModulesLoaded()) return;
 
     if (!firebaseUser || !firebaseApproved || !firebaseDataLoaded) {
       alert("Please sign in first so the inspection can be saved online.");
@@ -92,12 +93,15 @@
       return;
     }
 
+    flushCurrentInspectionSave();
+    var owner = firebaseUser;
     startingInspection = true;
     var consume = hasPaidSubscription(currentUserProfile)
       ? Promise.resolve({ consumed: false })
       : window.incrementFreeInspectionUsageIfNeeded();
 
     consume.then(function () {
+      if (owner !== firebaseUser || accountDeleteBusy) return;
       clearFormForNewInspection();
 
       currentInspectionId = generateId();

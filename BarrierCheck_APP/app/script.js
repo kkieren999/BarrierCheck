@@ -48,8 +48,10 @@ var firebaseBillingState = null;
 var firebaseLoadError = "";
 var cloudInspections = [];
 var cloudUnsubscribe = null;
-var cloudSaveTimer = null;
-var cloudSavePendingData = null;
+var inspectionSaves = new Map();
+var deletingInspections = new Set();
+var recordTasks = new Set();
+var currentRemovedSections = [];
 var currentInspectionSaveTimer = null;
 var inspectionListDirty = true;
 var authUiReady = false;
@@ -288,7 +290,9 @@ function sanitizeInspectionForCloud(data) {
     "gateSections",
     "temporaryFenceSections",
     "decommissionedPoolSections",
-    "referralSections"
+    "referralSections",
+    "otherPoolSections",
+    "removedSections"
   ].forEach(function (sectionKey) {
     (clean[sectionKey] || []).forEach(function (section) {
       section.photos = normalizePhotoArray(section.photos || []);
@@ -299,6 +303,7 @@ function sanitizeInspectionForCloud(data) {
 
   var status = getInspectionStatus(clean);
   clean.status = status.status;
+  clean.reviewedOutcome = status.status === "Ready" ? clean.fields.overallInspectionResult : "Draft";
   clean.completedSections = status.completedSections;
   clean.totalSections = status.totalSections;
   clean.progressText = status.completedSections + "/" + status.totalSections + " sections complete";
@@ -311,52 +316,147 @@ function sanitizeInspectionForCloud(data) {
 
 
 function saveInspectionToCloudNow(data, showAlert) {
-  if (!firebaseEnabled || !firebaseUser || !firebaseApproved || !firebaseDb || !data || !data.id) return;
-
+  if (!firebaseEnabled || !firebaseUser || !firebaseApproved || !firebaseDb || !data || !data.id) {
+    throw new Error("Sign in again to save inspections.");
+  }
   var clean = sanitizeInspectionForCloud(data);
-
-  firebaseDb
-    .collection("users")
-    .doc(firebaseUser.uid)
-    .collection("inspections")
-    .doc(clean.id)
+  return firebaseDb.collection("users").doc(firebaseUser.uid)
+    .collection("inspections").doc(clean.id)
     .set(clean, { merge: true })
     .then(function () {
-      setFirebaseStatus("Saved online", false);
       if (showAlert) alert("Inspection saved online.");
-    })
-    .catch(function (error) {
-      console.error(error);
-      setFirebaseStatus("Could not save online. Check Firestore rules.", true);
-      if (showAlert) alert("Could not save online: " + error.message);
     });
 }
 
-function queueCloudSave(data, showAlert) {
-  if (!firebaseEnabled || !firebaseUser || !firebaseApproved || !firebaseDb || !data || !data.id) return;
+// Do not let a Firestore echo replace an edited job while the next save waits.
+function updateLocalInspection(data) {
+  var index = cloudInspections.findIndex(function (item) { return item.id === data.id; });
+  if (index < 0) cloudInspections.push(data);
+  else cloudInspections[index] = data;
+  inspectionListDirty = true;
+}
 
-  cloudSavePendingData = data;
-  clearTimeout(cloudSaveTimer);
-
-  if (showAlert) {
-    saveInspectionToCloudNow(cloudSavePendingData, true);
-    cloudSavePendingData = null;
-    return;
+function showInspectionSyncStatus() {
+  var status = qs("#inspectionSyncStatus");
+  if (!status) return;
+  var failed = Array.from(inspectionSaves.values()).some(function (job) { return job.error; });
+  var active = inspectionSaves.size + recordTasks.size;
+  status.hidden = !active && !failed;
+  status.textContent = failed ? "Unsaved changes. Check your connection and retry."
+    : recordTasks.size ? "Preparing files. Keep this page open."
+    : active ? "Saving changes. Keep this page open." : "";
+  if (failed) {
+    var retry = document.createElement("button");
+    retry.className = "small-action";
+    retry.type = "button";
+    retry.textContent = "Retry saving";
+    retry.onclick = flushCurrentInspectionSave;
+    status.appendChild(retry);
   }
+}
 
-  cloudSaveTimer = setTimeout(function () {
-    saveInspectionToCloudNow(cloudSavePendingData, false);
-    cloudSavePendingData = null;
-  }, 800);
+function resetInspectionSession() {
+  clearTimeout(currentInspectionSaveTimer);
+  currentInspectionSaveTimer = null;
+  inspectionSaves.forEach(function (job) { clearTimeout(job.timer); });
+  inspectionSaves.clear();
+  recordTasks.clear();
+  deletingInspections.clear();
+  currentInspectionId = null;
+  inspectionStarted = false;
+  currentRemovedSections = [];
+  qsa(".inspection-records").forEach(function (dialog) { dialog.close(); });
+  closeDeleteInspectionSheet();
+  closeDeleteAccountSheet();
+  showInspectionSyncStatus();
+}
+
+function beginRecordTask(id) {
+  if (!firebaseUser || !id || deletingInspections.has(id) || accountDeleteBusy) {
+    throw new Error("This inspection is no longer available.");
+  }
+  var task = { uid: firebaseUser.uid, id: id };
+  recordTasks.add(task);
+  showInspectionSyncStatus();
+  return task;
+}
+
+function verifyRecordTask(task) {
+  if (!recordTasks.has(task) || !firebaseUser || task.uid !== firebaseUser.uid) {
+    throw new Error("The signed-in account changed. Reopen the original inspection.");
+  }
+}
+
+function endRecordTask(task) {
+  recordTasks.delete(task);
+  showInspectionSyncStatus();
+}
+
+function recordTaskPending(id) {
+  return Array.from(recordTasks).some(function (task) { return !id || task.id === id; });
+}
+
+function flushInspectionJob(job) {
+  if (inspectionSaves.get(job.data.id) !== job || !firebaseUser || firebaseUser.uid !== job.uid) {
+    return Promise.resolve(false);
+  }
+  clearTimeout(job.timer);
+  if (job.writing) return job.writing;
+  var data = job.data;
+  job.error = null;
+  showInspectionSyncStatus();
+  var save;
+  try {
+    save = saveInspectionToCloudNow(data, job.alert);
+  } catch (error) {
+    save = Promise.reject(error);
+  }
+  job.alert = false;
+  job.writing = Promise.resolve(save).then(function () {
+    if (inspectionSaves.get(data.id) !== job) return false;
+    job.writing = null;
+    if (job.data !== data) return flushInspectionJob(job);
+    inspectionSaves.delete(data.id);
+    if (!inspectionSaves.size) setFirebaseStatus("Saved online", false);
+    showInspectionSyncStatus();
+    return true;
+  }, function (error) {
+    if (inspectionSaves.get(data.id) !== job) return false;
+    job.writing = null;
+    if (job.data !== data) return flushInspectionJob(job);
+    // Retain the latest copy for explicit retry and for offline recovery.
+    job.error = error;
+    setFirebaseStatus("Save failed. Retry before leaving.", true);
+    showInspectionSyncStatus();
+    return false;
+  });
+  return job.writing;
+}
+
+function queueCloudSave(data, showAlert) {
+  if (!firebaseEnabled || !firebaseUser || !firebaseApproved || !firebaseDb || !data || !data.id ||
+      accountDeleteBusy || deletingInspections.has(data.id)) return;
+  var job = inspectionSaves.get(data.id);
+  if (!job) {
+    job = { uid: firebaseUser.uid };
+    inspectionSaves.set(data.id, job);
+  }
+  clearTimeout(job.timer);
+  job.data = clonePlainObject(data);
+  job.alert = job.alert || !!showAlert;
+  if (showAlert) return flushInspectionJob(job);
+  job.timer = setTimeout(function () { flushInspectionJob(job); }, 800);
+  showInspectionSyncStatus();
 }
 
 function scheduleCurrentInspectionSave(delay) {
-  if (!inspectionStarted) return;
+  if (!inspectionStarted || !currentInspectionId || accountDeleteBusy || deletingInspections.has(currentInspectionId)) return;
+  var id = currentInspectionId;
   clearTimeout(currentInspectionSaveTimer);
   var wait = typeof delay === "number" && isFinite(delay) ? Math.max(0, delay) : 400;
   currentInspectionSaveTimer = setTimeout(function () {
     currentInspectionSaveTimer = null;
-    saveCurrentInspection(false);
+    if (currentInspectionId === id) saveCurrentInspection(false);
   }, wait);
 }
 
@@ -366,14 +466,15 @@ function flushCurrentInspectionSave() {
     currentInspectionSaveTimer = null;
     if (inspectionStarted) saveCurrentInspection(false);
   }
+  return Promise.all(Array.from(inspectionSaves.values(), flushInspectionJob))
+    .then(function (results) { return results.every(Boolean); });
+}
 
-  if (cloudSavePendingData) {
-    clearTimeout(cloudSaveTimer);
-    cloudSaveTimer = null;
-    var pending = cloudSavePendingData;
-    cloudSavePendingData = null;
-    saveInspectionToCloudNow(pending, false);
-  }
+function canExitInspectionSession() {
+  flushCurrentInspectionSave();
+  if (!recordTasks.size && !inspectionSaves.size && !deletingInspections.size) return true;
+  alert("Please wait for file transfers and saves to finish. Retry any failed saves before leaving.");
+  return false;
 }
 
 window.scheduleCurrentInspectionSave = scheduleCurrentInspectionSave;
@@ -798,6 +899,7 @@ function updateSettingsDisplay() {
 }
 
 function signOutCurrentUser() {
+  if (!canExitInspectionSession()) return;
   if (!firebaseAuth) {
     window.location.replace("login.html");
     return;
@@ -885,6 +987,7 @@ function getInspectorSnapshotForCurrentInspection(fields) {
 
 function requestDeleteInspection(id) {
   if (!id) return;
+  flushCurrentInspectionSave();
   pendingDeleteInspectionId = id;
   var data = getInspectionById(id);
   var text = qs("#deleteSheetText");
@@ -893,6 +996,7 @@ function requestDeleteInspection(id) {
     text.textContent = "This will remove " + label + " and any saved evidence photos.";
   }
   var overlay = qs("#deleteConfirmOverlay");
+  if (typeof showRetentionOptions === "function") showRetentionOptions(id);
   if (overlay) overlay.hidden = false;
 }
 
@@ -917,6 +1021,8 @@ function setAccountDeleteStatus(message, isError) {
 
 function openDeleteAccountSheet() {
   if (accountDeleteBusy) return;
+  flushCurrentInspectionSave();
+  if (typeof showRetentionOptions === "function") showRetentionOptions();
   var input = qs("#accountDeleteConfirmInput");
   if (input) input.value = "";
   setAccountDeleteStatus("", false);
@@ -966,9 +1072,7 @@ function deleteStorageFolderRecursively(ref) {
 
   return ref.listAll().then(function (result) {
     var fileDeletes = (result.items || []).map(function (itemRef) {
-      return itemRef.delete().catch(function (error) {
-        console.warn("Could not delete Storage item", error);
-      });
+      return itemRef.delete();
     });
 
     var folderDeletes = (result.prefixes || []).map(function (folderRef) {
@@ -976,8 +1080,6 @@ function deleteStorageFolderRecursively(ref) {
     });
 
     return Promise.all(fileDeletes.concat(folderDeletes));
-  }).catch(function (error) {
-    console.warn("Could not list Storage folder for deletion", error);
   });
 }
 
@@ -1038,6 +1140,7 @@ function reauthenticateCurrentUserForDeletion(user) {
 
 function performAccountDeletion() {
   if (accountDeleteBusy) return;
+  if (!canExitInspectionSession() || typeof confirmInspectionRetention !== "function" || !confirmInspectionRetention()) return;
 
   var input = qs("#accountDeleteConfirmInput");
   var confirmText = input ? input.value.trim().toUpperCase() : "";
@@ -1070,6 +1173,7 @@ function performAccountDeletion() {
       return reauthenticateCurrentUserForDeletion(user);
     })
     .then(function () {
+      if (!firebaseUser || firebaseUser.uid !== uid) throw new Error("The signed-in account changed.");
       if (firebaseFunctions && typeof firebaseFunctions.httpsCallable === "function") {
         setAccountDeleteStatus("Requesting secure backend deletion...", false);
         return callFirebaseFunction("deleteMyAccount", { confirm: "DELETE" })
@@ -1153,7 +1257,7 @@ function updateWorkflowBodyClasses(tabName) {
 }
 
 function showTab(tabName) {
-  if ((tabName === "home" || tabName === "summary") && currentInspectionSaveTimer) {
+  if (tabName === "home" || tabName === "summary") {
     flushCurrentInspectionSave();
   }
 
@@ -1202,6 +1306,9 @@ function prepareBlankDropdowns(root) {
 }
 
 function clearFormForNewInspection() {
+  flushCurrentInspectionSave();
+  currentRemovedSections = [];
+  if (window.resetBarrierLayoutState) window.resetBarrierLayoutState();
   qsa("[data-save]").forEach(function (el) {
     if (el.type === "checkbox") {
       el.checked = false;
@@ -1224,7 +1331,8 @@ function clearFormForNewInspection() {
     "#barrierDoorSections",
     "#temporaryFenceSections",
     "#decommissionedPoolSections",
-    "#referralSections"
+    "#referralSections",
+    "#otherPoolSections"
   ].forEach(function (selector) {
     var el = qs(selector);
     if (el) el.innerHTML = "";
@@ -1256,6 +1364,7 @@ function clearFormForNewInspection() {
 
 
 function startNewInspection() {
+  if (!inspectionModulesLoaded()) return;
   if (!firebaseUser || !firebaseApproved || !firebaseDataLoaded) {
     alert("Please sign in first so the inspection can be saved online.");
     return;
@@ -1349,8 +1458,13 @@ function gatherSectionPhotos() {
 
 function gatherInspectionData() {
   var fields = gatherNormalFields();
+  var previous = currentInspectionId && getInspectionById(currentInspectionId);
   return {
+    createdAt: previous && previous.createdAt || new Date().toISOString(),
+    removedSections: currentRemovedSections.slice(),
     id: currentInspectionId || generateId(),
+    ruleVersion: window.QLD_RULE_VERSION || "",
+    otherPoolSections: gatherDynamicSections(".other-pool-card"),
     inspectionNumber: fields.inspectionNumber || generateInspectionNumber(),
     fields: fields,
     photos: gatherSectionPhotos(),
@@ -1376,7 +1490,7 @@ function gatherInspectionData() {
 
 
 function saveCurrentInspection(showAlert) {
-  if (!inspectionStarted) return;
+  if (!inspectionStarted || !currentInspectionId || accountDeleteBusy || deletingInspections.has(currentInspectionId)) return;
   if (!canUseApp()) {
     if (showAlert) alert("Please sign in before saving inspections online.");
     return;
@@ -1385,20 +1499,8 @@ function saveCurrentInspection(showAlert) {
   var data = gatherInspectionData();
   currentInspectionId = data.id;
 
-  var inspections = getInspections();
-  var index = inspections.findIndex(function (item) {
-    return item.id === data.id;
-  });
-
-  if (index >= 0) {
-    inspections[index] = data;
-  } else {
-    inspections.push(data);
-  }
-
-  setInspections(inspections);
-  inspectionListDirty = true;
-  queueCloudSave(data, showAlert);
+  updateLocalInspection(data);
+  return queueCloudSave(data, showAlert);
 }
 
 
@@ -1441,10 +1543,20 @@ function getInspectionById(id) {
   });
 }
 
-function loadInspectionIntoForm(data) {
-  if (!data) return false;
+// Avoid loading and subsequently resaving a partial form when a cached or
+// interrupted page load skipped an inspection module.
+function inspectionModulesLoaded() {
+  if (window.qldDecision && window.qldPhysicalGaps && window.BarrierCheckInitialiseLayoutFromForm &&
+      window.BarrierCheckQuestionRulesSync && window.BarrierCheckRefreshQuestionSafeguards) return true;
+  alert("Inspection checks did not finish loading. Refresh the page before opening or starting a job.");
+  return false;
+}
 
+function loadInspectionIntoForm(data) {
+  if (!data || deletingInspections.has(data.id)) return false;
+  if (!inspectionModulesLoaded()) return false;
   clearFormForNewInspection();
+  currentRemovedSections = (data.removedSections || []).slice();
 
   currentInspectionId = data.id;
   inspectionStarted = true;
@@ -1512,6 +1624,8 @@ function loadInspectionIntoForm(data) {
     addDecommissionedPoolSection(section);
   });
 
+  if ((data.otherPoolSections || []).length) data.otherPoolSections.forEach(window.addOtherPoolSection);
+
   (data.referralSections || []).forEach(function (section) {
     addReferralSection(section);
   });
@@ -1530,6 +1644,7 @@ function loadInspectionIntoForm(data) {
 
 
 function openInspection(id) {
+  flushCurrentInspectionSave();
   if (!profileCompleted) {
     requireProfileBeforeAppUse();
     return;
@@ -1545,39 +1660,50 @@ function deleteInspection(id) {
 }
 
 function performDeleteInspection(id) {
-  var inspectionToDelete = getInspectionById(id);
-  var inspections = getInspections().filter(function (item) {
-    return item.id !== id;
+  var data = getInspectionById(id);
+  if (!data || !firebaseUser || !firebaseDb || !firebaseStorage || deletingInspections.has(id)) return;
+  if (recordTaskPending(id)) {
+    alert("Wait for this inspection’s files to finish before deleting.");
+    return;
+  }
+  if (typeof confirmInspectionRetention !== "function" || !confirmInspectionRetention(id)) return;
+
+  // Never send a delayed write after the delete, even if an earlier write is in flight.
+  flushCurrentInspectionSave();
+  var job = inspectionSaves.get(id);
+  if (job) {
+    alert("This inspection has unsaved changes. Wait for confirmation or retry saving before deleting.");
+    return;
+  }
+  var uid = firebaseUser.uid;
+  var ref = firebaseDb.collection("users").doc(uid).collection("inspections").doc(id);
+  var folder = firebaseStorage.ref().child("users/" + uid + "/inspections/" + id);
+  deletingInspections.add(id);
+  return ref.delete().then(function () {
+    if (!firebaseUser || firebaseUser.uid !== uid) return;
+    setInspections(getInspections().filter(function (item) { return item.id !== id; }));
+    if (currentInspectionId === id) {
+      currentInspectionId = null;
+      inspectionStarted = false;
+      currentInspectorSnapshot = null;
+      clearFormForNewInspection();
+      showTab("home");
+    }
+    renderInspectionList();
+    // Only clean this inspection's own folder, including archived reports and files.
+    return deleteStorageFolderRecursively(folder).catch(function () {
+      alert("The inspection was removed, but some files could not be deleted. Contact support with inspection ID " + id + ".");
+    });
+  }, function (error) {
+    if (firebaseUser && firebaseUser.uid === uid) {
+      updateLocalInspection(data);
+      renderInspectionList();
+      alert("Could not delete online: " + error.message);
+    }
+  }).finally(function () {
+    deletingInspections.delete(id);
   });
-
-  setInspections(inspections);
-
-  deleteInspectionPhotosFromStorage(inspectionToDelete);
-
-  if (firebaseEnabled && firebaseUser && firebaseDb) {
-    firebaseDb
-      .collection("users")
-      .doc(firebaseUser.uid)
-      .collection("inspections")
-      .doc(id)
-      .delete()
-      .catch(function (error) {
-        console.error(error);
-        alert("Could not delete online: " + error.message);
-      });
-  }
-
-  if (currentInspectionId === id) {
-    currentInspectionId = null;
-    inspectionStarted = false;
-    currentInspectorSnapshot = null;
-    clearFormForNewInspection();
-    showTab("home");
-  }
-
-  renderInspectionList();
 }
-
 
 function deleteCurrentInspection() {
   if (!currentInspectionId) return;
@@ -1609,7 +1735,7 @@ function renderInspectionList() {
 
   inspections.forEach(function (inspection) {
     var status = getInspectionStatus(inspection);
-    var isFullyCompleted = status.completedSections === status.totalSections;
+    var isFullyCompleted = status.status === "Ready";
 
 	if (isFullyCompleted) {
 	  completed.push({ inspection: inspection, status: status });
@@ -1671,7 +1797,13 @@ function createInspectionCard(inspection, status, allowDownload) {
     '<div class="saved-inspection-actions">' +
       '<button class="saved-inspection-btn open" type="button">Open</button>' +
       downloadButton +
+      '<button class="saved-inspection-btn records" type="button">Records</button>' +
     '</div>';
+  card.querySelector(".saved-inspection-actions").style.flexWrap = "wrap";
+  card.querySelector(".saved-inspection-btn.records").addEventListener("click", function () {
+    if (typeof showInspectionRecords === "function") showInspectionRecords(inspection.id);
+    else alert("Records could not load. Please refresh this page.");
+  });
 
   card.querySelector(".saved-inspection-main").addEventListener("click", function () {
     openInspection(inspection.id);
@@ -1693,6 +1825,15 @@ function createInspectionCard(inspection, status, allowDownload) {
     });
   }
 
+  if (window.qldReminders) {
+    var reminders = window.qldReminders(inspection.fields || {});
+    if (reminders.length) {
+      var task = document.createElement("p");
+      task.className = "qld-task";
+      task.textContent = reminders.join(" • ");
+      card.querySelector(".saved-inspection-main").appendChild(task);
+    }
+  }
   return card;
 }
 
@@ -1703,10 +1844,9 @@ function getInspectionStatus(data) {
   var hasData = inspectionHasMeaningfulData(data);
   var status = "In progress";
 
-  // A failed item is still a completed inspection result.
-  // Only missing required fields keep the inspection out of Completed.
+  // Section progress and the decision to release a result are independent.
   if (completed === keys.length) {
-    status = "Ready";
+    status = window.qldDecision && window.qldDecision(data, sections).canFinalize ? "Ready" : "Needs review";
   } else if (!hasData && completed === 0) {
     status = "Not started";
   }
@@ -1731,6 +1871,7 @@ function getSectionCompletion(data) {
 }
 
 function detailsComplete(data) {
+  if (!window.qldSectionGaps || window.qldSectionGaps(data, "details").length) return false;
   var f = data.fields || {};
   return fieldsFilled(f, [
     "inspectionDate",
@@ -1808,6 +1949,7 @@ function climbabilityComplete(data) {
 }
 
 function gateComplete(data) {
+  if (!window.qldSectionGaps || window.qldSectionGaps(data, "gate").length) return false;
   var gateSections = data.gateSections || [];
   return gateSections.length > 0 && gateSections.every(function (section) {
     return fieldsFilled(section.fields || {}, [
@@ -1832,13 +1974,9 @@ function gateComplete(data) {
 
 
 function safetyComplete(data) {
+  if (!window.qldSectionGaps || window.qldSectionGaps(data, "safety").length) return false;
   var f = data.fields || {};
   var staticComplete = fieldsFilled(f, [
-    "cprSignPresentSafety",
-    "cprSignVisible",
-    "cprSignWeatherproof",
-    "cprSignMinimumSize",
-    "cprSignContentCompliant",
     "sharpEdgesAbsent",
     "sharpProjectionsAbsent",
     "entrapmentSpacesAbsent",
@@ -1893,6 +2031,7 @@ function getAllDynamicSections(data) {
     .concat(data.gateSections || [])
     .concat(data.temporaryFenceSections || [])
     .concat(data.decommissionedPoolSections || [])
+    .concat(data.otherPoolSections || [])
     .concat(data.referralSections || []);
 }
 
@@ -1942,6 +2081,7 @@ var REQUIRED_STATIC_FIELDS = [
   "poolTypeConfirmed",
   "weatherVisibility",
   "siteAccessCondition",
+  "relevantFactsObtained", "approvalsExemptionsChecked", "lotPlan", "poolIdentifier", "poolSetting", "assessmentBasis", "extremeDanger", "finalInspectionNotes",
   "barrierLocation",
   "barrierSurroundsPool",
   "buildingAccessControlled",
@@ -2075,6 +2215,8 @@ REQUIRED_STATIC_FIELDS = REQUIRED_STATIC_FIELDS.filter(function (name) {
   ].indexOf(name) === -1;
 });
 
+// Generated by rules/sync-bank.cjs. Update the JSON first.
+var QLD_RULE_VERSION = "2026-12-23-qld-rules-v3";
 var COMPLIANCE_RULE_BANK = [
   {
     "id": "fence-effective-height-1200",
@@ -2087,7 +2229,10 @@ var COMPLIANCE_RULE_BANK = [
     "issueTemplate": "The measured effective barrier height for {item} was {value}mm, which is below the rule-bank threshold of {threshold}mm.",
     "riskTemplate": "A reduced effective barrier height may make it easier for a young child to climb over the barrier and access the pool area.",
     "recommendationTemplate": "Rectify this fence section so the effective barrier height satisfies the applicable pool safety standard before a pool safety certificate is issued.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "source": "AS 1926.1-2007 Amdt 1 cl 2.1, 2.3.2 / QDC MP 3.4 Schedule 1 items 1, 6–7, 12",
+    "unit": "mm",
+    "apertureLimit": 13,
+    "largeApertureHeight": 1800
   },
   {
     "id": "fence-ground-clearance-100",
@@ -2100,12 +2245,13 @@ var COMPLIANCE_RULE_BANK = [
     "issueTemplate": "The recorded ground clearance for {item} was {value}mm, which is above the rule-bank threshold of {threshold}mm.",
     "riskTemplate": "Excessive ground clearance may allow a young child to pass under the barrier.",
     "recommendationTemplate": "Reduce the ground clearance or rectify the fence/ground level so the clearance satisfies the applicable pool safety standard.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024",
+    "unit": "mm"
   },
   {
     "id": "fence-aperture-max-100",
     "field": "fenceApertureSize",
-    "type": "number_optional",
+    "type": "number",
     "operator": "<=",
     "threshold": 100,
     "itemType": "Fence",
@@ -2113,20 +2259,22 @@ var COMPLIANCE_RULE_BANK = [
     "issueTemplate": "The recorded mesh/perforated aperture size for {item} was {value}mm, which is above the rule-bank threshold of {threshold}mm.",
     "riskTemplate": "Large apertures may compromise the barrier by allowing climbing, footholds or access through the barrier.",
     "recommendationTemplate": "Replace, modify or rectify the mesh/perforated barrier section so the aperture size satisfies the applicable pool safety standard.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "source": "AS 1926.1-2007 Amdt 1 cl 2.3.2 / QDC MP 3.4 Schedule 1 item 12",
+    "unit": "mm"
   },
   {
-    "id": "boundary-height-1800",
+    "id": "boundary-height-1200",
     "field": "boundaryFenceHeight",
-    "type": "number_optional",
+    "type": "number",
     "operator": ">=",
-    "threshold": 1800,
+    "threshold": 1200,
     "itemType": "Boundary Fence",
-    "requirement": "Boundary fence height should be at least 1800mm where the boundary fence forms part of the pool barrier.",
-    "issueTemplate": "The recorded boundary fence height for {item} was {value}mm, which is below the rule-bank threshold of {threshold}mm.",
+    "requirement": "Measure at least 1200 mm on the NCZ side. Below 1800 mm the NCZ must be outside.",
+    "issueTemplate": "Effective height for {item} is {value} mm, below {threshold} mm.",
     "riskTemplate": "A reduced boundary barrier height may allow easier climbing or access from outside the pool area.",
     "recommendationTemplate": "Rectify the boundary fence so its effective height and non-climbable zone satisfy the applicable pool safety standard.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "source": "QDC MP 3.4 Schedule 1 items 1, 6–7",
+    "unit": "mm"
   },
   {
     "id": "gate-gap-under-100",
@@ -2139,20 +2287,22 @@ var COMPLIANCE_RULE_BANK = [
     "issueTemplate": "The recorded gap under {item} was {value}mm, which is above the rule-bank threshold of {threshold}mm.",
     "riskTemplate": "Excessive clearance below a gate may allow a young child to pass under the gate into the pool area.",
     "recommendationTemplate": "Adjust, repair or replace the gate and/or finished ground level so the gap below the gate satisfies the applicable pool safety standard.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024",
+    "unit": "mm"
   },
   {
     "id": "gate-latch-height-1500",
     "field": "gateLatchHeight",
-    "type": "number_optional",
+    "type": "number",
     "operator": ">=",
     "threshold": 1500,
     "itemType": "Gate",
-    "requirement": "Latch release height should generally be at least 1500mm unless compliant shielding or another permitted arrangement applies.",
-    "issueTemplate": "The recorded latch height for {item} was {value}mm, which is below the rule-bank threshold of {threshold}mm.",
+    "requirement": "Check the underside of the release at 1500 mm above finished ground and 1400 mm above the highest lower rail, or verify a compliant shielded release.",
+    "issueTemplate": "The {value} mm release on {item} does not meet the {threshold} mm ground height and a compliant alternative has not been demonstrated.",
     "riskTemplate": "A low latch may be reachable by a young child and may allow unsupervised access to the pool area.",
     "recommendationTemplate": "Raise, shield or otherwise rectify the latch release arrangement so it satisfies the applicable pool safety standard.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "source": "AS 1926.1-2007 Amdt 1 cl 2.5.4 / Queensland pool safety inspector guideline 2024 p 26",
+    "unit": "mm"
   },
   {
     "id": "ncz-object-distance-900",
@@ -2161,24 +2311,26 @@ var COMPLIANCE_RULE_BANK = [
     "operator": ">=",
     "threshold": 900,
     "itemType": "NCZ Object",
-    "requirement": "Climbable objects should not be within the 900mm non-climbable zone where they create a foothold/handhold risk.",
+    "requirement": "Assess the applicable 900 mm non-climbable zone, taking account of accessibility, holds and documented exceptions.",
     "issueTemplate": "The recorded distance from the barrier for {item} was {value}mm, which is within the rule-bank threshold of {threshold}mm.",
     "riskTemplate": "A climbable object within the non-climbable zone may assist a young child to climb the barrier and access the pool area.",
     "recommendationTemplate": "Remove or permanently relocate the object outside the non-climbable zone, or otherwise rectify the barrier arrangement so it satisfies the applicable pool safety standard.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "source": "QDC MP 3.4 Schedule 1 items 6–12 / Queensland pool safety inspector guideline 2024 p 26",
+    "unit": "mm"
   },
   {
     "id": "water-barrier-depth-300",
     "field": "waterBarrierDepth",
-    "type": "number_optional",
-    "operator": ">=",
+    "type": "number",
+    "operator": ">",
     "threshold": 300,
     "itemType": "Permanent Body of Water",
-    "requirement": "A permanent body of water used as a barrier should have sufficient depth at the relevant pool-area edge.",
-    "issueTemplate": "The recorded water depth for {item} was {value}mm, which is below the rule-bank threshold of {threshold}mm.",
+    "requirement": "The minimum depth must remain greater than 300 mm throughout the required area alongside the pool barrier.",
+    "issueTemplate": "A recorded depth of {value} mm at {item} is not greater than {threshold} mm.",
     "riskTemplate": "Insufficient water depth may mean the water body does not provide an effective barrier to young children.",
     "recommendationTemplate": "Review and rectify the barrier arrangement so the permanent body of water and associated barrier layout satisfy the applicable pool safety standard.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "source": "QDC MP 3.4 Schedule 1 item 17",
+    "unit": "mm"
   },
   {
     "id": "barrier-surrounds-pool",
@@ -2214,11 +2366,11 @@ var COMPLIANCE_RULE_BANK = [
       "N/A"
     ],
     "itemType": "Barrier Layout",
-    "requirement": "Direct building access to the pool area must be controlled where it forms part of the pool barrier arrangement.",
+    "requirement": "Confirm a permitted access route. An ordinary house door cannot serve as the barrier for direct access to an outdoor pool.",
     "issueTemplate": "{label} for {item} was recorded as Fail.",
     "riskTemplate": "Uncontrolled building access may allow a young child to enter the pool area without passing through a compliant barrier or gate.",
-    "recommendationTemplate": "Provide or rectify compliant access control to the pool area before a pool safety certificate is issued.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "recommendationTemplate": "Provide a compliant intervening barrier or eliminate direct access. For a permitted indoor pool door, verify operation, latching and all applicable door requirements.",
+    "source": "QDC MP 3.4 P1 and Schedule 1 items 18, 26–30"
   },
   {
     "id": "barrier-neighbour-access-controlled",
@@ -2434,11 +2586,31 @@ var COMPLIANCE_RULE_BANK = [
       "N/A"
     ],
     "itemType": "Special Pool Feature",
-    "requirement": "Ladders or access points associated with above-ground/inflatable pools should be secured or controlled.",
+    "requirement": "Secure any ladder within the designated access enclosure.",
     "issueTemplate": "{label} for {item} was recorded as Fail.",
     "riskTemplate": "An unsecured ladder or access point may allow unsupervised entry into the pool.",
-    "recommendationTemplate": "Remove, lock, isolate or otherwise secure the ladder/access point so it does not provide non-compliant access to the pool.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "recommendationTemplate": "Provide a designated access point with a compliant enclosure and gate. Removing or locking the ladder alone is insufficient.",
+    "source": "AS 1926.1-2007 Amdt 1 cl 2.10 / QDC MP 3.4 Schedule 1 item 21"
+  },
+  {
+    "id": "designated-access-enclosure",
+    "field": "designatedAccessCompliant",
+    "type": "select_values",
+    "triggerValues": [
+      "Fail"
+    ],
+    "passValues": [
+      "Pass"
+    ],
+    "naValues": [
+      "N/A"
+    ],
+    "itemType": "Special Pool Feature",
+    "requirement": "When relying on the above-ground pool wall, provide a designated access point enclosed by a compliant barrier and gate, even without a ladder.",
+    "issueTemplate": "{label} for {item} was recorded as Fail.",
+    "riskTemplate": "An unsecured ladder or access point may allow unsupervised entry into the pool.",
+    "recommendationTemplate": "Provide a designated access point with a compliant enclosure and gate. Removing or locking the ladder alone is insufficient.",
+    "source": "AS 1926.1-2007 Amdt 1 cl 2.10 / QDC MP 3.4 Schedule 1 item 21"
   },
   {
     "id": "special-pump-filter-climbable",
@@ -2458,26 +2630,6 @@ var COMPLIANCE_RULE_BANK = [
     "issueTemplate": "{label} for {item} was recorded as Fail.",
     "riskTemplate": "Equipment positioned near the pool or barrier may act as a foothold or climbing aid.",
     "recommendationTemplate": "Relocate, shield or otherwise rectify the equipment so it does not create climbable access or compromise the barrier.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
-  },
-  {
-    "id": "special-holding-tank-depth",
-    "field": "holdingTank300mmOrDeeper",
-    "type": "select_values",
-    "triggerValues": [
-      "Yes"
-    ],
-    "passValues": [
-      "No"
-    ],
-    "naValues": [
-      "N/A"
-    ],
-    "itemType": "Special Pool Feature",
-    "requirement": "Water-holding structures capable of holding 300mm or more may require further assessment as a swimming pool or hazard.",
-    "issueTemplate": "{label} for {item} was recorded as Yes.",
-    "riskTemplate": "A water-holding structure 300mm or deeper may create a drowning hazard or may need to be assessed as a regulated pool depending on its use and context.",
-    "recommendationTemplate": "Further assess and, if required, fence, modify, decommission or otherwise rectify the structure so it satisfies Queensland pool safety requirements.",
     "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
   },
   {
@@ -2674,11 +2826,11 @@ var COMPLIANCE_RULE_BANK = [
       "N/A"
     ],
     "itemType": "Door / Building Access",
-    "requirement": "Door/building access forming part of the pool barrier should be self-closing where required.",
+    "requirement": "Confirm a permitted access route. An ordinary house door cannot serve as the barrier for direct access to an outdoor pool.",
     "issueTemplate": "{label} for {item} was recorded as Fail.",
     "riskTemplate": "A door that does not self-close may be left open and allow unsupervised access to the pool area.",
-    "recommendationTemplate": "Adjust, repair, replace or otherwise rectify the door/self-closing device so the access point is compliant.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "recommendationTemplate": "Provide a compliant intervening barrier or eliminate direct access. For a permitted indoor pool door, verify operation, latching and all applicable door requirements.",
+    "source": "QDC MP 3.4 P1 and Schedule 1 items 18, 26–30"
   },
   {
     "id": "door-self-latching",
@@ -2694,11 +2846,11 @@ var COMPLIANCE_RULE_BANK = [
       "N/A"
     ],
     "itemType": "Door / Building Access",
-    "requirement": "Door/building access forming part of the pool barrier should be self-latching where required.",
+    "requirement": "Confirm a permitted access route. An ordinary house door cannot serve as the barrier for direct access to an outdoor pool.",
     "issueTemplate": "{label} for {item} was recorded as Fail.",
     "riskTemplate": "A door that does not self-latch may allow unsupervised access to the pool area.",
-    "recommendationTemplate": "Adjust, repair, replace or otherwise rectify the latching arrangement so the access point is compliant.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "recommendationTemplate": "Provide a compliant intervening barrier or eliminate direct access. For a permitted indoor pool door, verify operation, latching and all applicable door requirements.",
+    "source": "QDC MP 3.4 P1 and Schedule 1 items 18, 26–30"
   },
   {
     "id": "door-compliant",
@@ -2714,11 +2866,11 @@ var COMPLIANCE_RULE_BANK = [
       "N/A"
     ],
     "itemType": "Door / Building Access",
-    "requirement": "Door/building access forming part of the barrier must be compliant.",
+    "requirement": "Confirm a permitted access route. An ordinary house door cannot serve as the barrier for direct access to an outdoor pool.",
     "issueTemplate": "{label} for {item} was recorded as Fail.",
     "riskTemplate": "Non-compliant building access may bypass the pool barrier.",
-    "recommendationTemplate": "Rectify the building access arrangement so it does not provide non-compliant access to the pool area.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "recommendationTemplate": "Provide a compliant intervening barrier or eliminate direct access. For a permitted indoor pool door, verify operation, latching and all applicable door requirements.",
+    "source": "QDC MP 3.4 P1 and Schedule 1 items 18, 26–30"
   },
   {
     "id": "door-fire-exit-safe",
@@ -2978,26 +3130,6 @@ var COMPLIANCE_RULE_BANK = [
     "issueTemplate": "{label} for {item} was recorded as Fail.",
     "riskTemplate": "Raised garden beds may reduce effective height or create climbable access.",
     "recommendationTemplate": "Modify, remove or otherwise rectify raised garden beds that compromise the barrier.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
-  },
-  {
-    "id": "ncz-horizontal-surface",
-    "field": "nczHorizontalSurface",
-    "type": "select_values",
-    "triggerValues": [
-      "Fail"
-    ],
-    "passValues": [
-      "Pass"
-    ],
-    "naValues": [
-      "N/A"
-    ],
-    "itemType": "NCZ Object",
-    "requirement": "Substantially horizontal surfaces within the NCZ should not create climbable handholds or footholds.",
-    "issueTemplate": "{label} for {item} was recorded as Fail.",
-    "riskTemplate": "A horizontal surface within the NCZ may assist climbing over the barrier.",
-    "recommendationTemplate": "Remove, shield or modify the horizontal surface so it does not create a climbable feature within the NCZ.",
     "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
   },
   {
@@ -3274,11 +3406,11 @@ var COMPLIANCE_RULE_BANK = [
       "N/A"
     ],
     "itemType": "Safety / Outcome",
-    "requirement": "CPR sign present should be compliant or not applicable.",
+    "requirement": "Each regulated pool needs a conspicuous, legible, weatherproof resuscitation sign at least 300 × 300 mm with the prescribed emergency and first-aid information.",
     "issueTemplate": "{label} for {item} was recorded as Fail.",
     "riskTemplate": "Without a CPR sign, required emergency information may not be readily available at the pool.",
     "recommendationTemplate": "Install a compliant CPR sign in an appropriate visible location.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "source": "Building Regulation 2021 (Qld) s 13"
   },
   {
     "id": "safety-cprsignvisible",
@@ -3294,11 +3426,11 @@ var COMPLIANCE_RULE_BANK = [
       "N/A"
     ],
     "itemType": "Safety / Outcome",
-    "requirement": "CPR sign visible should be compliant or not applicable.",
+    "requirement": "Each regulated pool needs a conspicuous, legible, weatherproof resuscitation sign at least 300 × 300 mm with the prescribed emergency and first-aid information.",
     "issueTemplate": "{label} for {item} was recorded as Fail.",
     "riskTemplate": "A CPR sign that is not visible from the pool area may not be usable in an emergency.",
     "recommendationTemplate": "Relocate or install the CPR sign so it is clearly visible from the pool area.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "source": "Building Regulation 2021 (Qld) s 13"
   },
   {
     "id": "safety-cprsignweatherproof",
@@ -3314,11 +3446,11 @@ var COMPLIANCE_RULE_BANK = [
       "N/A"
     ],
     "itemType": "Safety / Outcome",
-    "requirement": "CPR sign weatherproof should be compliant or not applicable.",
+    "requirement": "Each regulated pool needs a conspicuous, legible, weatherproof resuscitation sign at least 300 × 300 mm with the prescribed emergency and first-aid information.",
     "issueTemplate": "{label} for {item} was recorded as Fail.",
     "riskTemplate": "A damaged or non-weatherproof sign may deteriorate and become unreadable.",
     "recommendationTemplate": "Replace the CPR sign with a durable/weatherproof compliant sign.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "source": "Building Regulation 2021 (Qld) s 13"
   },
   {
     "id": "safety-cprsignminimumsize",
@@ -3334,11 +3466,11 @@ var COMPLIANCE_RULE_BANK = [
       "N/A"
     ],
     "itemType": "Safety / Outcome",
-    "requirement": "CPR sign minimum size should be compliant or not applicable.",
+    "requirement": "Each regulated pool needs a conspicuous, legible, weatherproof resuscitation sign at least 300 × 300 mm with the prescribed emergency and first-aid information.",
     "issueTemplate": "{label} for {item} was recorded as Fail.",
     "riskTemplate": "An undersized sign may not meet the required display standard.",
     "recommendationTemplate": "Replace the sign with a CPR sign of compliant size and format.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "source": "Building Regulation 2021 (Qld) s 13"
   },
   {
     "id": "safety-cprsigncontentcompliant",
@@ -3354,11 +3486,11 @@ var COMPLIANCE_RULE_BANK = [
       "N/A"
     ],
     "itemType": "Safety / Outcome",
-    "requirement": "CPR sign content compliant should be compliant or not applicable.",
+    "requirement": "Each regulated pool needs a conspicuous, legible, weatherproof resuscitation sign at least 300 × 300 mm with the prescribed emergency and first-aid information.",
     "issueTemplate": "{label} for {item} was recorded as Fail.",
     "riskTemplate": "Incomplete or incorrect CPR information may reduce emergency response effectiveness.",
     "recommendationTemplate": "Replace the sign with a current compliant CPR sign containing the required information.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "source": "Building Regulation 2021 (Qld) s 13"
   },
   {
     "id": "safety-directbuildingaccesscontrolled",
@@ -3374,11 +3506,11 @@ var COMPLIANCE_RULE_BANK = [
       "N/A"
     ],
     "itemType": "Safety / Outcome",
-    "requirement": "Direct building access controlled should be compliant or not applicable.",
+    "requirement": "Confirm a permitted access route. An ordinary house door cannot serve as the barrier for direct access to an outdoor pool.",
     "issueTemplate": "{label} for {item} was recorded as Fail.",
     "riskTemplate": "Uncontrolled building access may bypass the pool barrier.",
-    "recommendationTemplate": "Rectify building access so it does not provide non-compliant direct access to the pool area.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "recommendationTemplate": "Provide a compliant intervening barrier or eliminate direct access. For a permitted indoor pool door, verify operation, latching and all applicable door requirements.",
+    "source": "QDC MP 3.4 P1 and Schedule 1 items 18, 26–30"
   },
   {
     "id": "safety-windowopeningrestricted",
@@ -3454,11 +3586,11 @@ var COMPLIANCE_RULE_BANK = [
       "N/A"
     ],
     "itemType": "Safety / Outcome",
-    "requirement": "Door does not provide non-compliant access should be compliant or not applicable.",
+    "requirement": "Confirm a permitted access route. An ordinary house door cannot serve as the barrier for direct access to an outdoor pool.",
     "issueTemplate": "{label} for {item} was recorded as Fail.",
     "riskTemplate": "A non-compliant door may provide uncontrolled access to the pool area.",
-    "recommendationTemplate": "Rectify, restrict or remove the non-compliant door access arrangement.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "recommendationTemplate": "Provide a compliant intervening barrier or eliminate direct access. For a permitted indoor pool door, verify operation, latching and all applicable door requirements.",
+    "source": "QDC MP 3.4 P1 and Schedule 1 items 18, 26–30"
   },
   {
     "id": "safety-fireexitnotcompromised",
@@ -3641,46 +3773,6 @@ var COMPLIANCE_RULE_BANK = [
     "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
   },
   {
-    "id": "safety-certificatereadytoissue",
-    "field": "certificateReadyToIssue",
-    "type": "select_values",
-    "triggerValues": [
-      "Fail"
-    ],
-    "passValues": [
-      "Pass"
-    ],
-    "naValues": [
-      "N/A"
-    ],
-    "itemType": "Safety / Outcome",
-    "requirement": "Pool safety certificate ready to issue should be compliant or not applicable.",
-    "issueTemplate": "{label} for {item} was recorded as Fail.",
-    "riskTemplate": "A certificate should not be issued if unresolved compliance items remain.",
-    "recommendationTemplate": "Resolve all outstanding compliance items before issuing a pool safety certificate.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
-  },
-  {
-    "id": "safety-owneradvisedactions",
-    "field": "ownerAdvisedActions",
-    "type": "select_values",
-    "triggerValues": [
-      "Fail"
-    ],
-    "passValues": [
-      "Pass"
-    ],
-    "naValues": [
-      "N/A"
-    ],
-    "itemType": "Safety / Outcome",
-    "requirement": "Owner advised of required actions should be compliant or not applicable.",
-    "issueTemplate": "{label} for {item} was recorded as Fail.",
-    "riskTemplate": "The owner/occupier should be advised of required rectification actions.",
-    "recommendationTemplate": "Provide clear written advice to the owner/occupier about the required actions and reinspection pathway.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
-  },
-  {
     "id": "site-hazards-observed",
     "field": "siteHazardsNoted",
     "type": "select_values",
@@ -3698,7 +3790,8 @@ var COMPLIANCE_RULE_BANK = [
     "issueTemplate": "Site hazards were recorded for {item}.",
     "riskTemplate": "Site hazards may affect safe inspection, access or use of the pool area.",
     "recommendationTemplate": "Record the hazard details and recommend that the owner/occupier remove, repair or otherwise manage the hazard.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "source": "Inspection follow-up",
+    "category": "advice"
   },
   {
     "id": "temporary-fencing-present-required",
@@ -3725,17 +3818,17 @@ var COMPLIANCE_RULE_BANK = [
     "field": "buildingWorkAffectingBarrier",
     "type": "select_values",
     "triggerValues": [
-      "Yes"
+      "Fail"
     ],
     "passValues": [
-      "No"
+      "Pass"
     ],
     "naValues": [
       "N/A"
     ],
     "itemType": "Temporary Fencing / Building Work",
     "requirement": "Building work should not compromise the pool barrier.",
-    "issueTemplate": "Building work affecting the barrier was recorded for {item}.",
+    "issueTemplate": "Building work affecting the barrier was marked Fail at {item}.",
     "riskTemplate": "Building work may create gaps, access points or removed sections that compromise the pool barrier.",
     "recommendationTemplate": "Install temporary controls and rectify/reinstate the barrier so access to the pool area remains restricted.",
     "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
@@ -3758,7 +3851,8 @@ var COMPLIANCE_RULE_BANK = [
     "issueTemplate": "Minor repairs or maintenance were noted for {item}.",
     "riskTemplate": "Minor defects can deteriorate and may compromise barrier performance if not addressed.",
     "recommendationTemplate": "Record the item and arrange repair/maintenance to keep the barrier in good condition.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "source": "Inspection follow-up",
+    "category": "advice"
   },
   {
     "id": "register-update-required",
@@ -3778,7 +3872,8 @@ var COMPLIANCE_RULE_BANK = [
     "issueTemplate": "A pool register update was recorded as required for {item}.",
     "riskTemplate": "Incorrect register information may cause administrative non-compliance or confusion about pool status.",
     "recommendationTemplate": "Complete any required pool register update or administrative notification after confirming the pool status.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "source": "Inspection follow-up",
+    "category": "administration"
   },
   {
     "id": "observed-electricalissueobserved",
@@ -3798,7 +3893,8 @@ var COMPLIANCE_RULE_BANK = [
     "issueTemplate": "{label} for {item} was recorded as Yes.",
     "riskTemplate": "Electrical hazards may create serious safety risks beyond the pool barrier assessment.",
     "recommendationTemplate": "Advise the owner/occupier to obtain assessment and rectification by a suitably qualified electrical practitioner.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "source": "Inspection follow-up",
+    "category": "referral"
   },
   {
     "id": "observed-bondingconcernnoted",
@@ -3818,7 +3914,8 @@ var COMPLIANCE_RULE_BANK = [
     "issueTemplate": "{label} for {item} was recorded as Yes.",
     "riskTemplate": "Conductive components or bonding concerns may create an electrical safety risk.",
     "recommendationTemplate": "Advise the owner/occupier to obtain specialist electrical advice about bonding/conductive components.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "source": "Inspection follow-up",
+    "category": "referral"
   },
   {
     "id": "observed-possibleasbestosobserved",
@@ -3838,7 +3935,8 @@ var COMPLIANCE_RULE_BANK = [
     "issueTemplate": "{label} for {item} was recorded as Yes.",
     "riskTemplate": "Possible asbestos-containing material may create a health risk if disturbed.",
     "recommendationTemplate": "Advise the owner/occupier to obtain asbestos assessment and management advice from a suitably qualified person.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "source": "Inspection follow-up",
+    "category": "referral"
   },
   {
     "id": "observed-firesafetyissueobserved",
@@ -3858,7 +3956,8 @@ var COMPLIANCE_RULE_BANK = [
     "issueTemplate": "{label} for {item} was recorded as Yes.",
     "riskTemplate": "Fire safety issues may create risks beyond the pool barrier assessment.",
     "recommendationTemplate": "Advise the owner/occupier to obtain appropriate building/fire safety advice.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "source": "Inspection follow-up",
+    "category": "referral"
   },
   {
     "id": "observed-referralrecommended",
@@ -3878,7 +3977,8 @@ var COMPLIANCE_RULE_BANK = [
     "issueTemplate": "{label} for {item} was recorded as Yes.",
     "riskTemplate": "A specialist referral indicates the issue may be outside the pool safety inspection scope or requires expert assessment.",
     "recommendationTemplate": "Refer the owner/occupier to an appropriately qualified person or authority and record the referral in the inspection notes.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "source": "Inspection follow-up",
+    "category": "referral"
   },
   {
     "id": "observed-nonconformitynoticerequired",
@@ -3898,7 +3998,8 @@ var COMPLIANCE_RULE_BANK = [
     "issueTemplate": "{label} for {item} was recorded as Yes.",
     "riskTemplate": "A nonconformity notice indicates unresolved items require rectification before certification.",
     "recommendationTemplate": "Issue the required notice and clearly identify the rectification actions and reinspection requirements.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "source": "Inspection follow-up",
+    "category": "administration"
   },
   {
     "id": "observed-reinspectionrequired",
@@ -3918,7 +4019,8 @@ var COMPLIANCE_RULE_BANK = [
     "issueTemplate": "{label} for {item} was recorded as Yes.",
     "riskTemplate": "A reinspection is needed to verify rectification before certification.",
     "recommendationTemplate": "Arrange reinspection after the identified items have been rectified.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "source": "Inspection follow-up",
+    "category": "administration"
   },
   {
     "id": "certificate-ready-no",
@@ -3938,7 +4040,8 @@ var COMPLIANCE_RULE_BANK = [
     "issueTemplate": "Pool safety certificate ready to issue was recorded as No.",
     "riskTemplate": "This indicates the inspection has unresolved compliance or administrative items before certification.",
     "recommendationTemplate": "Complete the required rectification, notices and/or reinspection steps before issuing a pool safety certificate.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "source": "Inspection follow-up",
+    "category": "administration"
   },
   {
     "id": "owner-advised-actions-no",
@@ -3958,7 +4061,8 @@ var COMPLIANCE_RULE_BANK = [
     "issueTemplate": "Owner advised of required actions was recorded as No.",
     "riskTemplate": "The owner/occupier may not understand the required rectification actions or reinspection pathway.",
     "recommendationTemplate": "Provide clear written advice to the owner/occupier about the required actions and record that advice in the inspection notes.",
-    "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    "source": "Inspection follow-up",
+    "category": "administration"
   },
   {
     "id": "overall-result-fail",
@@ -3981,6 +4085,362 @@ var COMPLIANCE_RULE_BANK = [
     "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
   },
   {
+    "id": "waterBarrierWidth",
+    "field": "waterBarrierWidth",
+    "type": "number",
+    "operator": ">=",
+    "threshold": 1800,
+    "unit": "mm",
+    "itemType": "Permanent Body of Water",
+    "requirement": "Provide a continuous minimum width of 1800 mm along the entire protected pool edge.",
+    "issueTemplate": "{label} for {item} was {value} mm. The required measurement is >= {threshold} mm.",
+    "riskTemplate": "Children may be able to reach the pool.",
+    "recommendationTemplate": "Provide a continuous minimum width of 1800 mm along the entire protected pool edge.",
+    "source": "QDC MP 3.4 Schedule 1 item 17"
+  },
+  {
+    "id": "gateLatchRailHeight",
+    "field": "gateLatchRailHeight",
+    "type": "number",
+    "operator": ">=",
+    "threshold": 1400,
+    "unit": "mm",
+    "itemType": "Gate",
+    "requirement": "Measure at least 1400 mm above the highest lower rail or verify a compliant shielded release.",
+    "issueTemplate": "{label} for {item} was {value} mm. The required measurement is >= {threshold} mm.",
+    "riskTemplate": "Children may be able to reach the pool.",
+    "recommendationTemplate": "Measure at least 1400 mm above the highest lower rail or verify a compliant shielded release.",
+    "source": "AS 1926.1-2007 Amdt 1 cl 2.5.4 / Queensland pool safety inspector guideline 2024 p 26"
+  },
+  {
+    "id": "gateLatchDrop",
+    "field": "gateLatchDrop",
+    "type": "number",
+    "operator": ">=",
+    "threshold": 150,
+    "unit": "mm",
+    "itemType": "Gate",
+    "requirement": "Place the lower release at least 150 mm below the gate top or the applicable hand-hole edge.",
+    "issueTemplate": "{label} for {item} was {value} mm. The required measurement is >= {threshold} mm.",
+    "riskTemplate": "Children may be able to reach the pool.",
+    "recommendationTemplate": "Place the lower release at least 150 mm below the gate top or the applicable hand-hole edge.",
+    "source": "AS 1926.1-2007 Amdt 1 cl 2.5.4.2"
+  },
+  {
+    "id": "gateLatchShieldGap",
+    "field": "gateLatchShieldGap",
+    "type": "number",
+    "operator": "<=",
+    "threshold": 10,
+    "unit": "mm",
+    "itemType": "Gate",
+    "requirement": "Limit shielding openings to 10 mm within the required shield area.",
+    "issueTemplate": "{label} for {item} was {value} mm. The required measurement is <= {threshold} mm.",
+    "riskTemplate": "Children may be able to reach the pool.",
+    "recommendationTemplate": "Limit shielding openings to 10 mm within the required shield area.",
+    "source": "AS 1926.1-2007 Amdt 1 cl 2.5.4.3"
+  },
+  {
+    "id": "fenceMeshRestraints",
+    "field": "fenceMeshRestraints",
+    "type": "select_values",
+    "triggerValues": [
+      "Fail"
+    ],
+    "passValues": [
+      "Pass"
+    ],
+    "naValues": [
+      "N/A"
+    ],
+    "itemType": "Fence",
+    "requirement": "Provide a rail or strainer wire along both the top and bottom of the mesh.",
+    "issueTemplate": "{label} failed at {item}.",
+    "riskTemplate": "This may allow a young child to enter the pool area.",
+    "recommendationTemplate": "Provide a rail or strainer wire along both the top and bottom of the mesh.",
+    "source": "AS 1926.1-2007 Amdt 1 cl 2.3.2"
+  },
+  {
+    "id": "nczHorizontalUnusable",
+    "field": "nczHorizontalUnusable",
+    "type": "select_values",
+    "triggerValues": [
+      "Fail"
+    ],
+    "passValues": [
+      "Pass"
+    ],
+    "naValues": [
+      "N/A"
+    ],
+    "itemType": "NCZ",
+    "requirement": "Remove or shield surfaces that provide a usable handhold or foothold for a young child.",
+    "issueTemplate": "{label} failed at {item}.",
+    "riskTemplate": "This may allow a young child to enter the pool area.",
+    "recommendationTemplate": "Remove or shield surfaces that provide a usable handhold or foothold for a young child.",
+    "source": "Queensland pool safety inspector guideline 2024 p 26, 30"
+  },
+  {
+    "id": "nczEnds",
+    "field": "nczEnds",
+    "type": "select_values",
+    "triggerValues": [
+      "Fail"
+    ],
+    "passValues": [
+      "Pass"
+    ],
+    "naValues": [
+      "N/A"
+    ],
+    "itemType": "NCZ",
+    "requirement": "Maintain the outside NCZ 900 mm beyond ends and intersections, including the additional clear area.",
+    "issueTemplate": "{label} failed at {item}.",
+    "riskTemplate": "This may allow a young child to enter the pool area.",
+    "recommendationTemplate": "Maintain the outside NCZ 900 mm beyond ends and intersections, including the additional clear area.",
+    "source": "QDC MP 3.4 Schedule 1 item 10"
+  },
+  {
+    "id": "nczInsideIntersection",
+    "field": "nczInsideIntersection",
+    "type": "select_values",
+    "triggerValues": [
+      "Fail"
+    ],
+    "passValues": [
+      "Pass"
+    ],
+    "naValues": [
+      "N/A"
+    ],
+    "itemType": "NCZ",
+    "requirement": "Maintain a compliant inside NCZ. Any intersecting pool barrier must have a top width no greater than 50 mm in the zone.",
+    "issueTemplate": "{label} failed at {item}.",
+    "riskTemplate": "This may allow a young child to enter the pool area.",
+    "recommendationTemplate": "Maintain a compliant inside NCZ. Any intersecting pool barrier must have a top width no greater than 50 mm in the zone.",
+    "source": "QDC MP 3.4 Schedule 1 item 11"
+  },
+  {
+    "id": "gateDoubleLeaf",
+    "field": "gateDoubleLeaf",
+    "type": "select_values",
+    "triggerValues": [
+      "Fail"
+    ],
+    "passValues": [
+      "Pass"
+    ],
+    "naValues": [
+      "N/A"
+    ],
+    "itemType": "Gate",
+    "requirement": "Permanently fix one leaf or install a permanent centre fixture with each leaf closing and latching independently. A drop bolt alone is insufficient.",
+    "issueTemplate": "{label} failed at {item}.",
+    "riskTemplate": "This may allow a young child to enter the pool area.",
+    "recommendationTemplate": "Permanently fix one leaf or install a permanent centre fixture with each leaf closing and latching independently. A drop bolt alone is insufficient.",
+    "source": "Queensland pool safety inspector guideline 2024 p 29"
+  },
+  {
+    "id": "gateLatchInside",
+    "field": "gateLatchInside",
+    "type": "select_values",
+    "triggerValues": [
+      "Fail"
+    ],
+    "passValues": [
+      "Pass"
+    ],
+    "naValues": [
+      "N/A"
+    ],
+    "itemType": "Gate",
+    "requirement": "Locate the shielded release off the outside face, with the required access heights.",
+    "issueTemplate": "{label} failed at {item}.",
+    "riskTemplate": "This may allow a young child to enter the pool area.",
+    "recommendationTemplate": "Locate the shielded release off the outside face, with the required access heights.",
+    "source": "AS 1926.1-2007 Amdt 1 cl 2.5.4.2"
+  },
+  {
+    "id": "gateLatchReach",
+    "field": "gateLatchReach",
+    "type": "select_values",
+    "triggerValues": [
+      "Fail"
+    ],
+    "passValues": [
+      "Pass"
+    ],
+    "naValues": [
+      "N/A"
+    ],
+    "itemType": "Gate",
+    "requirement": "Verify permitted reach heights and, where present, the hand-hole height and extended shield.",
+    "issueTemplate": "{label} failed at {item}.",
+    "riskTemplate": "This may allow a young child to enter the pool area.",
+    "recommendationTemplate": "Verify permitted reach heights and, where present, the hand-hole height and extended shield.",
+    "source": "AS 1926.1-2007 Amdt 1 cl 2.5.4.2–3"
+  },
+  {
+    "id": "gateTestArc",
+    "field": "gateTestArc",
+    "type": "select_values",
+    "triggerValues": [
+      "Fail"
+    ],
+    "passValues": [
+      "Pass"
+    ],
+    "naValues": [
+      "N/A"
+    ],
+    "itemType": "Gate",
+    "requirement": "Test closing and latching without assistance from all positions, including resting on the latch.",
+    "issueTemplate": "{label} failed at {item}.",
+    "riskTemplate": "This may allow a young child to enter the pool area.",
+    "recommendationTemplate": "Test closing and latching without assistance from all positions, including resting on the latch.",
+    "source": "AS 1926.1-2007 Amdt 1 cl 2.5.3"
+  },
+  {
+    "id": "waterBarrierProtected",
+    "field": "waterBarrierProtected",
+    "type": "select_values",
+    "triggerValues": [
+      "Fail"
+    ],
+    "passValues": [
+      "Pass"
+    ],
+    "naValues": [
+      "N/A"
+    ],
+    "itemType": "Permanent Body of Water",
+    "requirement": "Prevent access to the pool over or under this water barrier.",
+    "issueTemplate": "{label} failed at {item}.",
+    "riskTemplate": "This may allow a young child to enter the pool area.",
+    "recommendationTemplate": "Prevent access to the pool over or under this water barrier.",
+    "source": "QDC MP 3.4 Schedule 1 item 17"
+  },
+  {
+    "id": "waterBarrierIntersections",
+    "field": "waterBarrierIntersections",
+    "type": "select_values",
+    "triggerValues": [
+      "Fail"
+    ],
+    "passValues": [
+      "Pass"
+    ],
+    "naValues": [
+      "N/A"
+    ],
+    "itemType": "Permanent Body of Water",
+    "requirement": "Provide the required 900 mm overhang or return at intersections, without usable holds.",
+    "issueTemplate": "{label} failed at {item}.",
+    "riskTemplate": "This may allow a young child to enter the pool area.",
+    "recommendationTemplate": "Provide the required 900 mm overhang or return at intersections, without usable holds.",
+    "source": "QDC MP 3.4 Schedule 1 item 17"
+  },
+  {
+    "id": "waterBarrierContinuous",
+    "field": "waterBarrierContinuous",
+    "type": "select_values",
+    "triggerValues": [
+      "Fail"
+    ],
+    "passValues": [
+      "Pass"
+    ],
+    "naValues": [
+      "N/A"
+    ],
+    "itemType": "Permanent Body of Water",
+    "requirement": "Confirm the permanent water barrier meets the required width and depth continuously.",
+    "issueTemplate": "{label} failed at {item}.",
+    "riskTemplate": "This may allow a young child to enter the pool area.",
+    "recommendationTemplate": "Confirm the permanent water barrier meets the required width and depth continuously.",
+    "source": "QDC MP 3.4 Schedule 1 item 17"
+  },
+  {
+    "id": "holdingTankBarrier",
+    "field": "holdingTankBarrier",
+    "type": "select_values",
+    "triggerValues": [
+      "Fail"
+    ],
+    "passValues": [
+      "Pass"
+    ],
+    "naValues": [
+      "N/A"
+    ],
+    "itemType": "Special Pool Feature",
+    "requirement": "Provide a complying barrier protecting the holding tank.",
+    "issueTemplate": "{label} failed at {item}.",
+    "riskTemplate": "This may allow a young child to enter the pool area.",
+    "recommendationTemplate": "Provide a complying barrier protecting the holding tank.",
+    "source": "Queensland pool safety inspector guideline 2024 p 25"
+  },
+  {
+    "id": "holdingTankSide",
+    "field": "holdingTankSide",
+    "type": "select_values",
+    "triggerValues": [
+      "Fail"
+    ],
+    "passValues": [
+      "Pass"
+    ],
+    "naValues": [
+      "N/A"
+    ],
+    "itemType": "Special Pool Feature",
+    "requirement": "Protect the exposed pool side with a compliant barrier or ensure that side meets the barrier requirements.",
+    "issueTemplate": "{label} failed at {item}.",
+    "riskTemplate": "This may allow a young child to enter the pool area.",
+    "recommendationTemplate": "Protect the exposed pool side with a compliant barrier or ensure that side meets the barrier requirements.",
+    "source": "Queensland pool safety inspector guideline 2024 p 25"
+  },
+  {
+    "id": "separatePoolBarrier",
+    "field": "separatePoolBarrier",
+    "type": "select_values",
+    "triggerValues": [
+      "Fail"
+    ],
+    "passValues": [
+      "Pass"
+    ],
+    "naValues": [
+      "N/A"
+    ],
+    "itemType": "Special Pool Feature",
+    "requirement": "Verify the separate complying pool barrier and controlled access.",
+    "issueTemplate": "{label} failed at {item}.",
+    "riskTemplate": "This may allow a young child to enter the pool area.",
+    "recommendationTemplate": "Verify the separate complying pool barrier and controlled access.",
+    "source": "QDC MP 3.4 Schedule 1 item 21 / AS 1926.1-2007 Amdt 1 cl 2.10"
+  },
+  {
+    "id": "temporaryApprovalValid",
+    "field": "temporaryApprovalValid",
+    "type": "select_values",
+    "triggerValues": [
+      "Fail"
+    ],
+    "passValues": [
+      "Pass"
+    ],
+    "naValues": [
+      "N/A"
+    ],
+    "itemType": "Temporary fence",
+    "requirement": "Verify the applicable temporary fencing period, any required authorisations and notices. Restore a compliant permanent barrier when required.",
+    "issueTemplate": "{label} failed at {item}.",
+    "riskTemplate": "This may allow a young child to enter the pool area.",
+    "recommendationTemplate": "Verify the applicable temporary fencing period, any required authorisations and notices. Restore a compliant permanent barrier when required.",
+    "source": "QDC MP 3.4 Schedule 1 items 3–4 / Queensland pool safety inspector guideline 2024 p 33"
+  },
+  {
     "id": "select-fail-template",
     "field": "*",
     "type": "select_fail",
@@ -3995,13 +4455,15 @@ var COMPLIANCE_RULE_BANK = [
 
 function loadComplianceRuleBankFromFile() {
   if (!window.fetch) return;
-  fetch("./rules/qld-pool-safety-2024.json?v=20260615bottomnav2", { cache: "no-store" })
+  fetch("./rules/qld-pool-safety-2024.json?v=" + QLD_RULE_VERSION, { cache: "no-store" })
     .then(function (response) {
       if (!response.ok) throw new Error("Rules file could not be loaded");
       return response.json();
     })
     .then(function (data) {
-      if (data && Array.isArray(data.rules) && data.rules.length) {
+      if (!data || data.version !== QLD_RULE_VERSION || JSON.stringify(data.rules) !== JSON.stringify(COMPLIANCE_RULE_BANK)) {
+        throw new Error("Rules do not match this build");
+      } else {
         COMPLIANCE_RULE_BANK = data.rules;
         updateComplianceUI();
         renderFindingsSummary();
@@ -4015,14 +4477,14 @@ function loadComplianceRuleBankFromFile() {
 var REQUIRED_DYNAMIC_GROUPS = [
   { selector: '.fence-card[data-section="fence"]', fields: ["fenceLocation", "fenceType", "fenceHeight", "fenceGroundClearance", "fenceGaps", "fenceStrengthRigid"] },
   { selector: '.climbability-card[data-section="climbabilityItem"]', fields: ["nczLocation", "nczObjectType", "nczCompliant"] },
-  { selector: ".balcony-card", fields: ["balconyLocation", "balconyBarrierCompliant"] },
-  { selector: ".retaining-wall-card", fields: ["retainingWallLocation", "retainingWallCompliant"] },
-  { selector: ".boundary-card", fields: ["boundaryLocation", "boundaryCompliant"] },
-  { selector: ".special-pool-feature-card", fields: ["specialPoolFeatureLocation", "specialPoolFeatureType", "poolWallUsedAsBarrier", "poolWallHeightCompliant", "ladderAccessSecured"] },
-  { selector: ".water-barrier-card", fields: ["waterBarrierLocation", "waterBarrierType", "waterBarrierDepth", "waterBarrierCompliant"] },
-  { selector: ".barrier-window-card", fields: ["barrierWindowLocation", "barrierWindowOpeningRestricted", "barrierWindowFixingsRequireTools", "barrierWindowCompliant"] },
-  { selector: ".barrier-door-card", fields: ["barrierDoorLocation", "barrierDoorType", "barrierDoorSelfClosing", "barrierDoorSelfLatching", "barrierDoorCompliant"] },
-  { selector: ".gate-card", fields: ["gateLocation", "gateType", "gateSwingsAway", "gateSelfClosing", "gateSelfLatching", "gateClosesFromAnyPosition", "gateLatchPreventsReopening", "gateFullArc", "gateCannotBeProppedOpen", "gateGapUnderCompliant", "gateLatchHeightCompliant", "gateLatchShielded", "gateLatchReachThroughGaps", "gateHingesSafe", "gateHardwareSecure"] },
+  { selector: ".balcony-card", fields: ["balconyType", "balconyHeightAssessed", "balconyAccessControlled", "balconyLocation", "balconyBarrierCompliant"] },
+  { selector: ".retaining-wall-card", fields: ["retainingWallHeight", "retainingWallDistance", "retainingWallType", "retainingWallLocation", "retainingWallCompliant"] },
+  { selector: ".boundary-card", fields: ["boundarySide", "boundaryFenceType", "boundaryFenceHeight", "boundaryNeighbourSideClear", "boundaryLocation", "boundaryCompliant"] },
+  { selector: ".special-pool-feature-card", fields: ["specialPoolFeatureLocation", "specialPoolFeatureType", "pumpFilterClimbableAccess"] },
+  { selector: ".water-barrier-card", fields: ["waterBarrierLocation", "waterBarrierType", "waterBarrierDepth", "waterBarrierWidth", "waterBarrierContinuous", "waterBarrierProtected", "waterBarrierIntersections", "waterBarrierCompliant"] },
+  { selector: ".barrier-window-card", fields: ["barrierWindowMethod", "barrierWindowScreenBarsMeshFixed", "barrierWindowLocation", "barrierWindowOpeningRestricted", "barrierWindowFixingsRequireTools", "barrierWindowCompliant"] },
+  { selector: ".barrier-door-card", fields: ["barrierDoorRoute", "barrierDoorFireExitSafe", "barrierDoorLocation", "barrierDoorType", "barrierDoorSelfClosing", "barrierDoorSelfLatching", "barrierDoorCompliant"] },
+  { selector: ".gate-card", fields: ["gateLocation", "gateType", "gateLatchPath", "gateLatchHeight", "gateTestArc", "gateSwingsAway", "gateSelfClosing", "gateSelfLatching", "gateClosesFromAnyPosition", "gateLatchPreventsReopening", "gateFullArc", "gateCannotBeProppedOpen", "gateGapUnderCompliant", "gateLatchHeightCompliant", "gateLatchShielded", "gateLatchReachThroughGaps", "gateHingesSafe", "gateHardwareSecure"] },
   { selector: ".temporary-fence-card", fields: ["temporaryFencingPresent", "temporaryFenceSecure", "buildingWorkAffectingBarrier", "barrierNotAlteredUnsafely"] },
   { selector: ".decommissioned-pool-card", fields: ["poolClaimedDecommissioned", "cannotHold300mmWater", "convertedPoolUse", "registerUpdateRequired"] },
   { selector: ".referral-card", fields: ["referralType", "referralRecommended", "referralActionNoted"] }
@@ -4063,6 +4525,7 @@ function updateRequiredFieldMarkers() {
   if (!inspectionStarted) return;
 
   REQUIRED_STATIC_FIELDS.forEach(function (name) {
+    if (name.indexOf("cprSign") === 0 && name !== "cprSignPresentSafety" && getFieldValue("cprSignPresentSafety") === "Fail") return;
     markRequiredFieldByName(document, name);
   });
 
@@ -4078,6 +4541,7 @@ function updateRequiredFieldMarkers() {
 
 
 function getComplianceRuleForField(name) {
+  name = String(name || "").replace(/^otherPoolSign/, "cprSign");
   var exact = COMPLIANCE_RULE_BANK.filter(function (rule) { return rule.field === name; })[0];
   if (exact) return exact;
   return COMPLIANCE_RULE_BANK.filter(function (rule) { return rule.field === "*"; })[0] || null;
@@ -4085,8 +4549,8 @@ function getComplianceRuleForField(name) {
 
 function numberFromValue(value) {
   if (value === undefined || value === null || String(value).trim() === "") return null;
-  var n = Number(String(value).replace(/[^0-9.\-]/g, ""));
-  return isNaN(n) ? null : n;
+  var n = Number(value);
+  return Number.isFinite(n) ? n : null;
 }
 
 function compareRuleValue(value, rule) {
@@ -4134,29 +4598,18 @@ function evaluateComplianceForElement(el) {
   var label = getFieldLabel(el);
   var item = getFieldItemTitle(el);
 
-  // The measured latch height is evidence, while the inspector's explicit
-  // compliance assessment accounts for permitted shielding/inside-latch
-  // arrangements. A recorded Pass must therefore override the raw 1500mm
-  // threshold so a compliant arrangement is not reported as a defect.
-  if (el.name === "gateLatchHeight") {
-    var gateCard = el.closest(".gate-card");
-    var latchAssessment = gateCard ? gateCard.querySelector('[name="gateLatchHeightCompliant"]') : null;
-    if (latchAssessment && latchAssessment.value === "Pass") {
-      return {
-        status: "pass",
-        rule: rule,
-        item: item,
-        label: label,
-        value: value,
-        overriddenBy: "gateLatchHeightCompliant"
-      };
-    }
-  }
+  if (window.qldRuleForElement) rule = window.qldRuleForElement(el, rule);
 
   if (rule.type === "number" || rule.type === "number_optional") {
     var numberValue = numberFromValue(value);
-    if (numberValue === null) return null;
-    var pass = compareRuleValue(numberValue, rule);
+    if (numberValue === null && !String(value || "").trim()) return null;
+    if (numberValue === null || numberValue < 0) {
+      return {
+        status: "invalid", rule: rule, item: item, label: label, value: value,
+        issue: "Enter a valid non-negative measurement."
+      };
+    }
+    var pass = rule.verifiedAlternative || compareRuleValue(numberValue, rule);
     return {
       status: pass ? "pass" : "fail",
       rule: rule,
@@ -4177,7 +4630,7 @@ function evaluateComplianceForElement(el) {
 
     if (triggerValues.indexOf(value) !== -1) {
       return {
-        status: "fail",
+        status: rule.category ? "followup" : "fail",
         rule: rule,
         item: item,
         label: label,
@@ -4234,58 +4687,90 @@ function updateComplianceUI(root) {
     var container = getComplianceContainer(el);
     if (!result || !container) return;
     container.classList.toggle("compliance-pass", result.status === "pass");
-    container.classList.toggle("compliance-fail", result.status === "fail");
+    container.classList.toggle("compliance-fail", (result.status === "fail" || result.status === "invalid"));
     container.classList.toggle("compliance-na", result.status === "na");
   });
 }
 
+// Use the same scope for a field and its evidence. A section can contain
+// unrelated cards (e.g. CPR, hazards and private outcome notes).
+function createFindingScopes() {
+  var scopes = new Map();
+  var counts = Object.create(null);
+  var used = new Set();
+  qsa(".fence-card").forEach(function (card, index) {
+    var attributes = card.dataset || {};
+    var type = attributes.section || "component";
+    var id = attributes.recordId || attributes.layoutId || "";
+    if (!id && typeof window.ensureRecordId === "function") id = window.ensureRecordId(card);
+    // Legacy or malformed cards must not coalesce, even with identical titles.
+    var key = "structure:" + type + ":" + (id || "card-" + index);
+    if (used.has(key)) key += ":duplicate-" + index;
+    used.add(key);
+    counts[type] = (counts[type] || 0) + 1;
+    var label = { gateItem: "Gate", fence: "Fence", climbabilityItem: "NCZ" }[type];
+    var number = label ? label + " " + counts[type] : "";
+    var heading = card.querySelector(".fence-card-head h3") || card.querySelector("h3");
+    var location = card.querySelector('input[name$="Location"], input[name="otherPoolName"]');
+    var title = heading ? heading.textContent.trim() : "";
+    if (type === "climbabilityItem") title = title.replace(/^NCZ — /, "");
+    if (number && title !== number) title = number + (title ? " · " + title : "");
+    if (location && location.value && title.indexOf(location.value) < 0) title += " · " + location.value;
+    scopes.set(card, { key: key, title: title, node: card });
+  });
+  return function (el) {
+    var card = el.closest(".fence-card");
+    if (card && scopes.has(card)) return scopes.get(card);
+    var details = el.closest("details");
+    if (!details) return { key: "field:" + (el.name || ""), node: null };
+    var first = details.querySelector("[data-save][name]");
+    return { key: "check:" + (first ? first.name : el.name || ""), node: details };
+  };
+}
+
 function collectFindings() {
   var findings = [];
-  var seen = {};
+  var scopeOf = createFindingScopes();
+  // querySelectorAll returns each control once. Do not deduplicate by label,
+  // value or title, all of which legitimately recur on different structures.
   qsa("[data-save]").forEach(function (el) {
     var result = evaluateComplianceForElement(el);
-    if (!result || result.status !== "fail") return;
-    var key = [result.rule.id, result.item, result.label, result.value].join("|");
-    if (seen[key]) return;
-    seen[key] = true;
-    var nearestCard = el.closest(".fence-card") || el.closest(".section-card");
+    if (!result || (result.status !== "fail" && result.status !== "followup")) return;
+    var scope = scopeOf(el);
     var comments = [];
     var evidenceAreas = [];
-    var reportGroupKey = "";
-    if (nearestCard) {
-      nearestCard.querySelectorAll("textarea").forEach(function (textarea) {
+    if (scope.node) {
+      scope.node.querySelectorAll('textarea[name$="Comments"]').forEach(function (textarea) {
+        if (scopeOf(textarea).node !== scope.node) return;
         var text = textarea.value.trim();
         if (text) comments.push(text);
       });
-      nearestCard.querySelectorAll('.photo-widget[data-photo-area]').forEach(function (widget) {
+      scope.node.querySelectorAll('.photo-widget[data-photo-area]').forEach(function (widget) {
+        if (scopeOf(widget).node !== scope.node) return;
         var area = widget.getAttribute("data-photo-area");
         if (area && evidenceAreas.indexOf(area) === -1) evidenceAreas.push(area);
       });
-
-      // Dynamic physical inspection cards represent one structure/area even
-      // when several individual checklist rules fail. Use the actual card's
-      // DOM position rather than its display name/photo-area label so renamed
-      // or re-numbered structures cannot be merged accidentally.
-      if (nearestCard.classList && nearestCard.classList.contains("fence-card")) {
-        var physicalCardIndex = qsa(".fence-card").indexOf(nearestCard);
-        reportGroupKey = physicalCardIndex >= 0
-          ? "structure-card:" + physicalCardIndex
-          : "structure:" + String(result.item || "inspection-item").toLowerCase();
-      }
     }
+    var numeric = typeof result.value === "number";
     findings.push({
       id: result.rule.id,
-      item: result.item,
+      status: result.status,
+      category: result.rule.category || "",
+      item: scope.title || result.item,
       field: result.label,
+      fieldName: el.name,
       value: result.value,
+      unit: numeric ? result.rule.unit || "mm" : "",
+      operator: numeric ? result.rule.operator || "" : "",
+      threshold: numeric && result.threshold != null ? result.threshold : "",
       requirement: result.requirement || "",
-      issue: result.issue,
-      risk: result.risk,
-      recommendation: result.recommendation,
+      issue: result.issue || "",
+      risk: result.risk || "",
+      recommendation: result.recommendation || "",
       source: result.rule.source || "Rule bank",
       inspectorNotes: comments.join(" "),
       evidenceAreas: evidenceAreas,
-      reportGroupKey: reportGroupKey
+      reportGroupKey: scope.key
     });
   });
   return findings;
@@ -4295,17 +4780,21 @@ function renderFindingsSummary() {
   var list = qs("#findingsList");
   var empty = qs("#findingsEmpty");
   if (!list) return;
-  var findings = collectFindings();
+  var findings = collectFindings().filter(function (item) {
+    return item.fieldName !== "overallInspectionResult";
+  });
   list.innerHTML = "";
   if (empty) empty.style.display = findings.length ? "none" : "block";
   if (!findings.length) return;
   findings.forEach(function (finding, index) {
     var article = document.createElement("article");
-    article.className = "finding-card";
+    var followup = finding.status === "followup";
+    var heading = { administration: "Task", referral: "Referral", advice: "Advice" }[finding.category];
+    article.className = followup ? "finding-card finding-followup" : "finding-card";
     article.innerHTML =
       '<div class="finding-number">' + (index + 1) + '</div>' +
       '<div class="finding-content">' +
-        '<h3>' + escapeHtml(finding.item) + '</h3>' +
+        '<h3>' + (heading || (followup ? "Follow-up" : "Failed check")) + " · " + escapeHtml(finding.item) + '</h3>' +
         '<p class="finding-field"><strong>Item:</strong> ' + escapeHtml(finding.field) + '</p>' +
         '<p><strong>Issue:</strong> ' + escapeHtml(finding.issue) + '</p>' +
         '<p><strong>Risk:</strong> ' + escapeHtml(finding.risk) + '</p>' +
@@ -4338,24 +4827,8 @@ function startDownloadInspection(id) {
 }
 
 function enterDownloadMode() {
-  downloadModeActive = true;
-  downloadDetailsState = [];
-
-  qsa("details").forEach(function (detailsEl) {
-    downloadDetailsState.push({ element: detailsEl, open: detailsEl.open });
-    detailsEl.open = true;
-  });
-
-  expandTextareasForDownload();
-
-  document.body.classList.add("download-mode");
-  ensureDownloadCloseButton();
-
-  var closeBtn = qs("#downloadCloseBtn");
-  if (closeBtn) closeBtn.hidden = false;
-
-  window.scrollTo(0, 0);
-  window.print();
+  // Only the customer report module can validate and print a report.
+  alert("The report could not load. Reload the app before printing.");
 }
 
 function expandTextareasForDownload() {
@@ -4485,6 +4958,7 @@ function addFenceSection(data) {
   card.className = "fence-card";
   card.setAttribute("data-section", "fence");
   card.innerHTML = fenceTemplate(fenceCounter);
+  ensureRecordId(card, data && data.recordId);
   prepareBlankDropdowns(card);
   if (!data) {
     card.querySelectorAll("select[data-save]").forEach(function (select) {
@@ -4493,8 +4967,7 @@ function addFenceSection(data) {
   }
 
   card.querySelector(".remove-section-btn").addEventListener("click", function () {
-    var paths = collectPhotoPaths({ photos: {}, tempSections: [{ photos: gatherPhotosFromGrid(card.querySelector(".photo-grid")) }] });
-    deletePhotoPathsFromStorage(paths);
+    if (!confirmRemoveSection(card)) return;
     card.remove();
     renumberFenceSections();
     updateRequiredFieldMarkers();
@@ -4554,6 +5027,7 @@ function addClimbabilitySection(data) {
   card.className = "fence-card climbability-card";
   card.setAttribute("data-section", "climbabilityItem");
   card.innerHTML = climbabilityTemplate(climbabilityCounter);
+  ensureRecordId(card, data && data.recordId);
   prepareBlankDropdowns(card);
   if (!data) {
     card.querySelectorAll("select[data-save]").forEach(function (select) {
@@ -4562,6 +5036,7 @@ function addClimbabilitySection(data) {
   }
 
   card.querySelector(".remove-section-btn").addEventListener("click", function () {
+    if (!confirmRemoveSection(card)) return;
     card.remove();
     renumberClimbabilitySections();
     saveCurrentInspection(false);
@@ -4601,17 +5076,45 @@ function qsaFrom(root, selector) {
   return Array.prototype.slice.call(root.querySelectorAll(selector));
 }
 
-function gatherDynamicSections(selector) {
-  return qsa(selector).map(function (card) {
-    var fields = {};
-    card.querySelectorAll("[data-save]").forEach(function (el) {
-      fields[el.name] = el.type === "checkbox" ? el.checked : el.value;
-    });
-    return {
-      fields: fields,
-      photos: gatherPhotosFromGrid(card.querySelector(".photo-grid"))
-    };
+function ensureRecordId(card, restoredId) {
+  if (!card || !card.getAttribute) return "";
+  var id = restoredId || card.getAttribute("data-record-id") || generateId();
+  card.setAttribute("data-record-id", id);
+  return id;
+}
+
+function readInspectionSection(card) {
+  var fields = {};
+  card.querySelectorAll("[data-save]").forEach(function (el) {
+    fields[el.name] = el.type === "checkbox" ? el.checked : el.value;
   });
+  return {
+    recordId: ensureRecordId(card),
+    fields: fields,
+    photos: gatherPhotosFromGrid(card.querySelector(".photo-grid"))
+  };
+}
+
+function retainRemovedSection(card, reason) {
+  if (!card || !currentInspectionId || !cleanText(reason)) return false;
+  var section = readInspectionSection(card);
+  section.removedAt = new Date().toISOString();
+  section.reason = cleanText(reason);
+  section.kind = card.getAttribute("data-section") || "";
+  section.layoutId = card.getAttribute("data-layout-id") || "";
+  var title = card.querySelector("h3");
+  section.title = title ? title.textContent : section.kind;
+  currentRemovedSections.push(section);
+  return true;
+}
+
+function confirmRemoveSection(card) {
+  var reason = prompt("Why is this check being removed? Its answers and photos stay in the inspection archive.");
+  return retainRemovedSection(card, reason);
+}
+
+function gatherDynamicSections(selector) {
+  return qsa(selector).map(readInspectionSection);
 }
 
 function addDynamicSection(options, data) {
@@ -4625,6 +5128,7 @@ function addDynamicSection(options, data) {
   card.className = options.className;
   card.setAttribute("data-section", options.sectionName);
   card.innerHTML = options.template(number);
+  ensureRecordId(card, data && data.recordId);
   prepareBlankDropdowns(card);
 
   if (!data) {
@@ -4634,8 +5138,7 @@ function addDynamicSection(options, data) {
   }
 
   card.querySelector(".remove-section-btn").addEventListener("click", function () {
-    var paths = collectPhotoPaths({ photos: {}, tempSections: [{ photos: gatherPhotosFromGrid(card.querySelector(".photo-grid")) }] });
-    deletePhotoPathsFromStorage(paths);
+    if (!confirmRemoveSection(card)) return;
     card.remove();
     options.renumber();
     updateRequiredFieldMarkers();
@@ -4746,9 +5249,10 @@ function boundaryTemplate(number) {
     '</div>' +
     '<div class="form-grid">' +
       '<label class="field full"><span>Location</span><input data-save name="boundaryLocation" type="text" placeholder="e.g. Left boundary fence" /></label>' +
+      '<input type="hidden" name="boundaryRunId" data-save><label class="field full"><span>Matching boundary fence run</span><select data-qld-boundary><option value=""></option></select><small>Set the run role to Boundary fence in Barrier Overview. Measure on the NCZ side.</small></label>' +
       '<label class="field"><span>Boundary Side</span><select data-save name="boundarySide"><option value=""></option><option>Front boundary</option><option>Rear boundary</option><option>Left boundary</option><option>Right boundary</option><option>Neighbour side</option><option>Other</option></select></label>' +
-      '<label class="field"><span>Fence Type</span><select data-save name="boundaryFenceType"><option value=""></option><option>Timber</option><option>Colorbond / metal</option><option>Masonry</option><option>Glass</option><option>Aluminium</option><option>Other</option></select></label>' +
-      '<label class="field"><span>Height (mm)</span><input data-save name="boundaryFenceHeight" type="number" placeholder="1800" /></label>' +
+      '<label class="field"><span>Fence Type</span><select data-save name="boundaryFenceType"><option value=""></option><option>Timber</option><option>Colorbond / metal</option><option>Masonry</option><option>Glass</option><option>Aluminium</option><option>Chainwire / mesh</option><option>Perforated material</option><option>Other</option></select></label>' +
+      '<label class="field"><span>Effective height from linked fence run (mm)</span><input data-save name="boundaryFenceHeight" type="number" readonly /></label>' +
       '<label class="field"><span>Neighbour-side issues assessed</span><select data-save name="boundaryNeighbourSideClear"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
       '<label class="field"><span>Compliant</span><select data-save name="boundaryCompliant"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
       '<label class="field full"><span>Comments / Recommendation</span><textarea data-save name="boundaryComments" placeholder="Notes about boundary fence or neighbour-side issue..."></textarea></label>' +
@@ -4787,11 +5291,16 @@ function specialPoolFeatureTemplate(number) {
     '<div class="form-grid">' +
       '<label class="field full"><span>Location</span><input data-save name="specialPoolFeatureLocation" type="text" placeholder="e.g. Above-ground pool wall / wet-edge side" /></label>' +
       '<label class="field"><span>Feature Type</span><select data-save name="specialPoolFeatureType"><option value=""></option><option>Above-ground pool</option><option>Inflatable pool</option><option>Wet-edge pool</option><option>Infinity edge</option><option>Spa wall</option><option>Other</option></select></label>' +
-      '<label class="field"><span>Pool wall used as barrier</span><select data-save name="poolWallUsedAsBarrier"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
-      '<label class="field"><span>Pool wall height compliant</span><select data-save name="poolWallHeightCompliant"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
-      '<label class="field"><span>Ladder / access point secured</span><select data-save name="ladderAccessSecured"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
-      '<label class="field"><span>Pump/filter creates climbable access</span><select data-save name="pumpFilterClimbableAccess"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
-      '<label class="field"><span>Holding tank 300mm or deeper</span><select data-save name="holdingTank300mmOrDeeper"><option value=""></option><option>Yes</option><option>No</option><option>N/A</option></select></label>' +
+      '<label class="field" data-qld-if="wallFeature"><span>Barrier relied on at this feature</span><select data-save name="specialBarrierPath"><option value=""></option><option>Pool wall</option><option>Separate pool barrier</option></select></label>' +
+      '<label class="field" data-qld-if="separate"><span>Separate barrier and controlled access compliant</span><select data-save name="separatePoolBarrier"><option value=""></option><option>Pass</option><option>Fail</option></select></label>' +
+      '<label class="field" data-qld-if="wall"><span>Wall provides a compliant barrier where relied on</span><select data-save name="poolWallUsedAsBarrier"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
+      '<label class="field" data-qld-if="wall"><span>Pool wall height compliant</span><select data-save name="poolWallHeightCompliant"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
+      '<label class="field" data-qld-if="wall"><span>Ladder secured within access enclosure if fitted</span><select data-save name="ladderAccessSecured"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
+      '<label class="field" data-qld-if="wall"><span>Designated access point enclosed by compliant barrier and gate, even without ladder</span><select data-save name="designatedAccessCompliant"><option value=""></option><option>Pass</option><option>Fail</option></select></label>' +
+      '<label class="field"><span>Pump and filter do not create climbable access</span><select data-save name="pumpFilterClimbableAccess"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
+      '<label class="field" data-qld-if="wet"><span>Holding tank 300mm or deeper</span><select data-save name="holdingTank300mmOrDeeper"><option value=""></option><option>Yes</option><option>No</option><option>N/A</option></select></label>' +
+      '<label class="field" data-qld-if="deepTank"><span>Holding tank protected by complying barrier</span><select data-save name="holdingTankBarrier"><option value=""></option><option>Pass</option><option>Fail</option></select></label>' +
+      '<label class="field" data-qld-if="shallowTank"><span>Access to exposed pool side prevented by barrier or side itself complies including height and NCZ</span><select data-save name="holdingTankSide"><option value=""></option><option>Pass</option><option>Fail</option></select></label>' +
       '<label class="field full"><span>Comments / Recommendation</span><textarea data-save name="specialPoolFeatureComments" placeholder="Notes about above-ground, inflatable, wet-edge, infinity or other special feature..."></textarea></label>' +
     '</div>' +
     '<div class="photo-widget" data-photo-area="special-pool-feature-' + number + '"><button class="camera-btn" type="button">+ Evidence Photo</button><input type="file" accept="image/*" capture="environment" multiple hidden /><div class="photo-grid"></div></div>';
@@ -4813,7 +5322,11 @@ function waterBarrierTemplate(number) {
     '<div class="form-grid">' +
       '<label class="field full"><span>Location</span><input data-save name="waterBarrierLocation" type="text" placeholder="e.g. Canal edge / lake side" /></label>' +
       '<label class="field"><span>Water body type</span><select data-save name="waterBarrierType"><option value=""></option><option>Canal</option><option>Lake</option><option>River</option><option>Permanent pond</option><option>Other</option></select></label>' +
-      '<label class="field"><span>Depth at pool-area edge (mm)</span><input data-save name="waterBarrierDepth" type="number" placeholder="300" /></label>' +
+      '<label class="field"><span>Minimum continuous depth throughout adjacent area (mm), over 300</span><input data-save name="waterBarrierDepth" type="number" min="0" step="any" /></label>' +
+      '<label class="field"><span>Minimum width along protected edge (mm), at least 1800</span><input data-save name="waterBarrierWidth" type="number" min="0" step="any" /></label>' +
+      '<label class="field"><span>Permanent body of water continuously maintains required depth and width</span><select data-save name="waterBarrierContinuous"><option value=""></option><option>Pass</option><option>Fail</option></select></label>' +
+      '<label class="field"><span>Access over and under the water prevented</span><select data-save name="waterBarrierProtected"><option value=""></option><option>Pass</option><option>Fail</option></select></label>' +
+      '<label class="field"><span>All intersections have 900 mm overhang or return without usable holds</span><select data-save name="waterBarrierIntersections"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
       '<label class="field"><span>Compliant as barrier</span><select data-save name="waterBarrierCompliant"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
       '<label class="field full"><span>Comments / Recommendation</span><textarea data-save name="waterBarrierComments" placeholder="Notes about permanent water body, access risks or recommendation..."></textarea></label>' +
     '</div>' +
@@ -4834,6 +5347,7 @@ function barrierWindowTemplate(number) {
   return '' +
     '<div class="fence-card-head"><h3>Window Check ' + number + '</h3><button class="remove-section-btn" type="button">Remove</button></div>' +
     '<div class="form-grid">' +
+      '<label class="field full"><span>Protection assessed</span><select data-save name="barrierWindowMethod"><option value=""></option><option>Restricted opening</option><option>Fixed screen or bars</option><option>Height and clearances</option><option>Documented exception</option><option value="Fail">Unprotected opening (Fail)</option></select></label>' +
       '<label class="field full"><span>Window Location</span><input data-save name="barrierWindowLocation" type="text" placeholder="e.g. Bedroom window facing pool area" /></label>' +
       '<label class="field"><span>Opening restricted where required</span><select data-save name="barrierWindowOpeningRestricted"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
       '<label class="field"><span>Screen / bars / mesh fixed correctly</span><select data-save name="barrierWindowScreenBarsMeshFixed"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
@@ -4858,6 +5372,7 @@ function barrierDoorTemplate(number) {
   return '' +
     '<div class="fence-card-head"><h3>Door / Building Access Check ' + number + '</h3><button class="remove-section-btn" type="button">Remove</button></div>' +
     '<div class="form-grid">' +
+      '<label class="field full"><span>Access route</span><select data-save name="barrierDoorRoute"><option value=""></option><option value="Fail">Direct building door to outdoor pool (Fail)</option><option>Intervening compliant barrier</option><option>Indoor child-resistant doorset</option><option>Qualifying open-sided area</option><option>Wall without opening</option><option>Documented exception</option></select></label>' +
       '<label class="field full"><span>Location</span><input data-save name="barrierDoorLocation" type="text" placeholder="e.g. Patio sliding door" /></label>' +
       '<label class="field"><span>Access Type</span><select data-save name="barrierDoorType"><option value=""></option><option>Door</option><option>Sliding door</option><option>Pet door</option><option>Building wall</option><option>Other</option></select></label>' +
       '<label class="field"><span>Self-closing</span><select data-save name="barrierDoorSelfClosing"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
@@ -4883,7 +5398,12 @@ function temporaryFenceTemplate(number) {
   return '' +
     '<div class="fence-card-head"><h3>Temporary Fencing Check ' + number + '</h3><button class="remove-section-btn" type="button">Remove</button></div>' +
     '<div class="form-grid">' +
-      '<label class="field"><span>Temporary fencing present if required</span><select data-save name="temporaryFencingPresent"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
+      '<label class="field"><span>Temporary fence present where needed (N/A if none required or used)</span><select data-save name="temporaryFencingPresent"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
+      '<label class="field" data-qld-if="temporary"><span>Applicable work and current approval period</span><select data-save name="temporaryPath"><option value=""></option><option>Building certifier approval</option><option>Written certifier extension</option><option>Eligible minor work – initial period</option><option>Minor work – notice period</option><option>Minor work – written extension</option></select></label>' +
+      '<label class="field" data-qld-if="temporary"><span>Period begins (approval, initial use or notice date as applicable)</span><input data-save name="temporaryPeriodStart" type="date" /></label>' +
+      '<label class="field" data-qld-if="temporary"><span>Expiry of current period, up to three months</span><input data-save name="temporaryPeriodEnd" type="date" /></label>' +
+      '<label class="field" data-qld-if="temporary"><span>Work, approver and approval or notice reference. Include prior periods and written extensions where required.</span><input data-save name="temporaryBasis" type="text" /></label>' +
+      '<label class="field" data-qld-if="temporary"><span>Applicable period, safety checks and required approval or notice verified</span><select data-save name="temporaryApprovalValid"><option value=""></option><option>Pass</option><option>Fail</option></select></label>' +
       '<label class="field"><span>Temporary fence appears secure</span><select data-save name="temporaryFenceSecure"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
       '<label class="field"><span>Building work affecting barrier noted</span><select data-save name="buildingWorkAffectingBarrier"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
       '<label class="field"><span>Barrier not removed or altered unsafely</span><select data-save name="barrierNotAlteredUnsafely"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
@@ -4938,6 +5458,7 @@ function gateTemplate(number) {
       '<div class="form-grid">' +
         '<label class="field full"><span>Gate Location</span><input data-save name="gateLocation" type="text" placeholder="e.g. Side gate" /></label>' +
         '<label class="field"><span>Gate Type</span><select data-save name="gateType"><option value=""></option><option>Single leaf gate</option><option>Double leaf gate</option><option>Glass gate</option><option>Aluminium gate</option><option>Timber gate</option><option>Mesh / chainwire gate</option><option>Other</option></select></label>' +
+        '<label class="field" data-qld-if="double"><span>One leaf permanently fixed, or permanent centre post and independent closing and latching. A drop bolt alone is insufficient.</span><select data-save name="gateDoubleLeaf"><option value=""></option><option>Pass</option><option>Fail</option></select></label>' +
       '</div>' +
     '</div>' +
     '<div class="details-group numbered-group">' +
@@ -4947,6 +5468,7 @@ function gateTemplate(number) {
         '<label class="field"><span>Self-closes</span><select data-save name="gateSelfClosing"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
         '<label class="field"><span>Self-latches</span><select data-save name="gateSelfLatching"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
         '<label class="field"><span>Closes from any open position</span><select data-save name="gateClosesFromAnyPosition"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
+        '<label class="field"><span>Tested unassisted closing and latching from fully open, partly open and resting on latch</span><select data-save name="gateTestArc"><option value=""></option><option>Pass</option><option>Fail</option></select></label>' +
         '<label class="field"><span>Latch prevents reopening</span><select data-save name="gateLatchPreventsReopening"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
         '<label class="field"><span>Gate swings freely through full arc</span><select data-save name="gateFullArc"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
         '<label class="field"><span>Gate cannot be propped open</span><select data-save name="gateCannotBeProppedOpen"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
@@ -4955,9 +5477,17 @@ function gateTemplate(number) {
     '<div class="details-group numbered-group">' +
       '<div class="group-title-row"><span class="group-number">C</span><h3>Gaps / latch / hardware</h3></div>' +
       '<div class="form-grid">' +
-        '<label class="field"><span>Gap under gate (mm)</span><input data-save name="gateGapUnder" type="number" placeholder="100" /></label>' +
+        '<label class="field"><span>Gap under gate (mm)</span><input data-save name="gateGapUnder" type="number" min="0" step="any" placeholder="100" /></label>' +
         '<label class="field"><span>Gap under gate compliant</span><select data-save name="gateGapUnderCompliant"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
-        '<label class="field"><span>Latch height (mm)</span><input data-save name="gateLatchHeight" type="number" placeholder="1500" /></label>' +
+        '<label class="field"><span>Underside of latch release above finished ground (mm)</span><input data-save name="gateLatchHeight" type="number" min="0" step="any" placeholder="1500" /></label>' +
+        '<label class="field"><span>Release arrangement</span><select data-save name="gateLatchPath"><option value=""></option><option>Height</option><option>Shielded release</option></select></label>' +
+        '<label class="field" data-qld-if="highLatch"><span>Lower horizontal rail present?</span><select data-save name="gateLowerRail"><option value=""></option><option>Yes</option><option>No</option></select></label>' +
+        '<label class="field" data-qld-if="rail"><span>Underside above highest lower rail (mm), minimum 1400</span><input data-save name="gateLatchRailHeight" type="number" min="0" step="any" /></label>' +
+        '<label class="field" data-qld-if="shield"><span>Release off the outside face of the barrier</span><select data-save name="gateLatchInside"><option value=""></option><option>Pass</option><option>Fail</option></select></label>' +
+        '<label class="field" data-qld-if="shield"><span>Reach ≥1200 mm above ground or ≥1000 mm above highest lower rail. For hand-hole verify both, plus extended shielding.</span><select data-save name="gateLatchReach"><option value=""></option><option>Pass</option><option>Fail</option></select></label>' +
+        '<label class="field" data-qld-if="shield"><span>Drop below gate top or hand-hole edge (mm), minimum 150</span><input data-save name="gateLatchDrop" type="number" min="0" step="any" /></label>' +
+        '<label class="field" data-qld-if="shield"><span>Largest opening within required 450 mm shield area (mm), maximum 10</span><input data-save name="gateLatchShieldGap" type="number" min="0" step="any" /></label>' +
+        '<label class="field" data-qld-if="shield"><span>Record release location, reach measurements, shielding and hand-hole checks</span><input data-save name="gateLatchBasis" type="text" /></label>' +
         '<label class="field"><span>Latch height compliant</span><select data-save name="gateLatchHeightCompliant"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
         '<label class="field"><span>Latch shielded if required</span><select data-save name="gateLatchShielded"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
         '<label class="field"><span>Latch cannot be reached through gaps</span><select data-save name="gateLatchReachThroughGaps"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
@@ -5036,6 +5566,8 @@ function normalizePhotoRecord(input) {
     thumbnailUrl: input.thumbnailUrl || input.thumbUrl || "",
     thumbnailPath: input.thumbnailPath || input.thumbPath || "",
     area: input.area || "",
+    recordId: input.recordId || "",
+    stampText: input.stampText || "",
     name: input.name || "",
     uploadedAt: input.uploadedAt || input.createdAt || "",
     size: input.size || 0,
@@ -5197,13 +5729,78 @@ function compressImageFile(file, stampLines) {
   });
 }
 
-function uploadPhotoFile(file, widget, grid) {
-  if (!canUseApp() || !firebaseStorage || !currentInspectionId) {
+// Capture the identity, stamp and component before compression starts, including
+// every file of a multi-select batch. The same static grid can be reused by B.
+function capturePhotoTarget(widget, grid) {
+  var card = widget.closest && widget.closest(".fence-card, .climbability-card");
+  var area = widget.getAttribute("data-photo-area") || "general";
+  var uploadedAt = new Date().toISOString();
+  return {
+    task: beginRecordTask(currentInspectionId),
+    grid: grid,
+    area: area,
+    recordId: ensureRecordId(card),
+    uploadedAt: uploadedAt,
+    stampLines: buildPhotoStampLines(area, uploadedAt)
+  };
+}
+
+function attachPhotoToInspection(target, photo) {
+  verifyRecordTask(target.task);
+  var id = target.task.id;
+  if (currentInspectionId === id) {
+    var grid = target.grid;
+    if (target.recordId) {
+      var card = qsa("[data-record-id]").find(function (el) {
+        return el.getAttribute("data-record-id") === target.recordId;
+      });
+      grid = card && card.querySelector(".photo-grid");
+    }
+    if (grid && grid.isConnected !== false) {
+      addPhotoToGrid(grid, photo);
+    } else {
+      var removed = currentRemovedSections.find(function (item) {
+        return item.recordId === target.recordId && item.kind !== "photo";
+      });
+      if (!removed) throw new Error("The original photo section has changed. Please add the photo again.");
+      removed.photos.push(photo);
+    }
+    saveCurrentInspection(false);
+    return;
+  }
+  // Away from the original form, update only its latest local copy.
+  var existing = getInspectionById(id);
+  if (!existing) throw new Error("The original inspection is unavailable. Please reopen it and retry.");
+  var data = clonePlainObject(existing);
+  if (target.recordId) {
+    var section;
+    Object.keys(data).some(function (key) {
+      if (!/Sections$/.test(key) || !Array.isArray(data[key])) return false;
+      section = data[key].find(function (item) {
+        return item.recordId === target.recordId && item.kind !== "photo";
+      });
+      return !!section;
+    });
+    if (!section) throw new Error("The original photo section no longer exists. Please reopen it and retry.");
+    section.photos = (section.photos || []).concat(photo);
+  } else {
+    data.photos = data.photos || {};
+    data.photos[target.area] = (data.photos[target.area] || []).concat(photo);
+  }
+  data.updatedAt = new Date().toISOString();
+  updateLocalInspection(data);
+  queueCloudSave(data, false);
+}
+
+function uploadPhotoFile(file, widget, grid, selectedTarget) {
+  if (!selectedTarget && (!canUseApp() || !firebaseStorage || !currentInspectionId)) {
     alert("Please open or start an inspection before adding photos.");
     return Promise.resolve();
   }
 
-  var area = widget.getAttribute("data-photo-area") || "general";
+  var target = selectedTarget || capturePhotoTarget(widget, grid);
+  if (!recordTasks.has(target.task)) return Promise.resolve();
+  var area = target.area;
   var button = widget.querySelector(".camera-btn");
   var originalText = button ? button.textContent : "";
   if (button) {
@@ -5211,16 +5808,18 @@ function uploadPhotoFile(file, widget, grid) {
     button.textContent = "Uploading...";
   }
 
-  var uploadedAt = new Date().toISOString();
-  var stampLines = buildPhotoStampLines(area, uploadedAt);
+  var uploadedAt = target.uploadedAt;
+  var stampLines = target.stampLines;
   var evidenceRef = null;
   var thumbnailRef = null;
 
   return compressImageFile(file, stampLines)
     .then(function (images) {
+      verifyRecordTask(target.task);
       var originalBase = String(file.name || "photo").replace(/\.[^.]+$/, "");
       var fileName = Date.now() + "-" + Math.floor(Math.random() * 100000) + "-" + safeStorageName(originalBase) + ".jpg";
-      var areaPath = "users/" + firebaseUser.uid + "/inspections/" + currentInspectionId + "/" + safeStorageName(area);
+      var areaPath = "users/" + target.task.uid + "/inspections/" + target.task.id + "/" +
+        safeStorageName(area) + (target.recordId ? "/" + safeStorageName(target.recordId) : "");
       var path = areaPath + "/" + fileName;
       var thumbnailPath = areaPath + "/thumbnails/" + fileName;
 
@@ -5230,6 +5829,7 @@ function uploadPhotoFile(file, widget, grid) {
       var commonMetadata = {
         originalName: file.name || "",
         area: area,
+        recordId: target.recordId,
         stampedAt: uploadedAt,
         stampText: stampLines.join(" | "),
         compressionVersion: "2"
@@ -5253,7 +5853,11 @@ function uploadPhotoFile(file, widget, grid) {
         })
       });
 
-      return Promise.all([evidenceUpload, thumbnailUpload]).then(function (snapshots) {
+      // Wait for both uploads before removing partially transferred files.
+      return Promise.allSettled([evidenceUpload, thumbnailUpload]).then(function (results) {
+        var failed = results.find(function (result) { return result.status === "rejected"; });
+        if (failed) throw failed.reason;
+        var snapshots = results.map(function (result) { return result.value; });
         return Promise.all([
           snapshots[0].ref.getDownloadURL(),
           snapshots[1].ref.getDownloadURL()
@@ -5264,6 +5868,8 @@ function uploadPhotoFile(file, widget, grid) {
             thumbnailUrl: urls[1],
             thumbnailPath: thumbnailPath,
             area: area,
+            recordId: target.recordId,
+            stampText: stampLines.join(" | "),
             name: file.name || fileName,
             size: images.evidence.blob.size || 0,
             thumbnailSize: images.thumbnail.blob.size || 0,
@@ -5276,6 +5882,8 @@ function uploadPhotoFile(file, widget, grid) {
             stamped: true
           };
         });
+      }).then(function (photo) {
+        attachPhotoToInspection(target, photo);
       }).catch(function (error) {
         var cleanups = [];
         if (evidenceRef) cleanups.push(evidenceRef.delete().catch(function () {}));
@@ -5283,15 +5891,12 @@ function uploadPhotoFile(file, widget, grid) {
         return Promise.all(cleanups).then(function () { throw error; });
       });
     })
-    .then(function (photo) {
-      addPhotoToGrid(grid, photo);
-      saveCurrentInspection(false);
-    })
     .catch(function (error) {
       console.error(error);
       alert("Could not upload photo: " + error.message);
     })
-    .then(function () {
+    .finally(function () {
+      endRecordTask(target.task);
       if (button) {
         button.disabled = false;
         button.textContent = originalText;
@@ -5344,6 +5949,8 @@ function collectPhotoPaths(data) {
     "temporaryFenceSections",
     "decommissionedPoolSections",
     "referralSections",
+    "otherPoolSections",
+    "removedSections",
     "tempSections"
   ].forEach(function (sectionKey) {
     (data && data[sectionKey] || []).forEach(function (section) {
@@ -5376,12 +5983,14 @@ function bindPhotoWidget(widget) {
   var grid = widget.querySelector(".photo-grid");
 
   if (!btn || !input || !grid) return;
-
+  var pickerOwner, pickerInspection;
   btn.addEventListener("click", function () {
     if (!canUseApp() || !currentInspectionId) {
       alert("Please start or open an inspection before adding photos.");
       return;
     }
+    pickerOwner = firebaseUser.uid;
+    pickerInspection = currentInspectionId;
     input.click();
   });
 
@@ -5389,15 +5998,20 @@ function bindPhotoWidget(widget) {
     var files = Array.prototype.slice.call(input.files || []);
     if (!files.length) return;
 
+    input.value = "";
+    if (!canUseApp() || !firebaseStorage || !currentInspectionId ||
+        pickerOwner !== firebaseUser.uid || pickerInspection !== currentInspectionId ||
+        deletingInspections.has(currentInspectionId) || accountDeleteBusy) {
+      alert("Reopen this inspection before uploading photos.");
+      return;
+    }
+    saveCurrentInspection(false);
     var chain = Promise.resolve();
     files.forEach(function (file) {
+      var target = capturePhotoTarget(widget, grid);
       chain = chain.then(function () {
-        return uploadPhotoFile(file, widget, grid);
+        return uploadPhotoFile(file, widget, grid, target);
       });
-    });
-
-    chain.then(function () {
-      input.value = "";
     });
   });
 }
@@ -5426,10 +6040,14 @@ function addPhotoToGrid(grid, photoInput) {
   remove.textContent = "×";
 
   remove.addEventListener("click", function () {
-    if (!confirm("Remove this photo?")) return;
+    if (!confirm("Remove this photo from the checklist? A copy stays in the inspection archive.")) return;
+    currentRemovedSections.push({
+      kind: "photo", removedAt: new Date().toISOString(),
+      recordId: ensureRecordId(box.closest(".fence-card, .climbability-card")),
+      photos: [photo]
+    });
     box.remove();
     saveCurrentInspection(false);
-    deletePhotoFromStorage(photo);
   });
 
   box.appendChild(img);
@@ -5492,7 +6110,8 @@ function countInspectionPhotos(data) {
     "gateSections",
     "temporaryFenceSections",
     "decommissionedPoolSections",
-    "referralSections"
+    "referralSections",
+    "otherPoolSections"
   ].forEach(function (sectionKey) {
     ((data && data[sectionKey]) || []).forEach(function (section) {
       countArray(section.photos || []);
@@ -5561,6 +6180,7 @@ function renderSummaryPage() {
   if (!statusBadge) return;
 
   if (!inspectionStarted) {
+    if (qs("#qldDecisionPanel")) qs("#qldDecisionPanel").hidden = true;
     statusBadge.textContent = "No inspection open";
     statusBadge.className = "summary-status-pill not-started";
     [
@@ -5588,8 +6208,9 @@ function renderSummaryPage() {
   var data = gatherInspectionData();
   var f = data.fields || {};
   var status = getInspectionStatus(data);
-  var findings = collectFindings();
-
+  var decision = window.qldDecision && window.qldDecision(data, status.sections);
+  var findings = decision ? decision.failures : [];
+  if (window.renderQldDecision) window.renderQldDecision(data, decision);
   statusBadge.textContent = status.status;
   statusBadge.className = "summary-status-pill " + status.statusClass;
 
@@ -5603,8 +6224,8 @@ function renderSummaryPage() {
   setSummaryText("summaryBusinessName", inspector.businessName);
   setSummaryText("summaryOwnerName", f.ownerName);
   setSummaryText("summaryPropertyAddress", f.propertyAddress);
-  setSummaryText("summaryOverallResult", f.overallInspectionResult);
-  setSummaryText("summaryCertificateReady", f.certificateReadyToIssue);
+  setSummaryText("summaryOverallResult", decision && decision.canFinalize ? f.overallInspectionResult : "Draft — review required");
+  setSummaryText("summaryCertificateReady", decision && decision.canPass ? "Yes" : "No");
   setSummaryText("summaryNonconformityNotice", f.nonconformityNoticeRequired);
   setSummaryText("summaryReinspectionRequired", f.reinspectionRequired);
   setSummaryText("summaryPhotoCount", String(countInspectionPhotos(data)));
@@ -5633,7 +6254,7 @@ function renderSummaryPage() {
   if (note) {
     note.textContent = findings.length
       ? "Review the generated findings before downloading the report."
-      : "No generated issues are currently recorded for this inspection.";
+      : "No failed checks recorded. Review any follow-up items below.";
   }
 }
 
@@ -5728,7 +6349,7 @@ function applyComplianceMarkerForElement(el) {
   var result = evaluateComplianceForElement(el);
   if (!result) return;
   container.classList.toggle("compliance-pass", result.status === "pass");
-  container.classList.toggle("compliance-fail", result.status === "fail");
+  container.classList.toggle("compliance-fail", (result.status === "fail" || result.status === "invalid"));
   container.classList.toggle("compliance-na", result.status === "na");
 }
 
@@ -5999,6 +6620,7 @@ function initFirebase() {
     firebaseEnabled = true;
 
     firebaseAuth.onAuthStateChanged(function (user) {
+      resetInspectionSession();
       firebaseUser = user || null;
       firebaseDataLoaded = false;
       firebaseApprovalChecked = false;
@@ -6028,6 +6650,7 @@ function initFirebase() {
 
       ensureCurrentUserProfile()
         .then(function (profile) {
+          if (firebaseUser !== user) return;
           firebaseApprovalChecked = true;
           currentUserProfile = profile || {};
           inspectorProfile = normalizeInspectorProfile(currentUserProfile.inspectorProfile || {});
@@ -6071,17 +6694,22 @@ function listenToCloudInspections() {
 
   setFirebaseStatus("Loading inspections...", false);
 
+  var uid = firebaseUser.uid;
   cloudUnsubscribe = firebaseDb
     .collection("users")
     .doc(firebaseUser.uid)
     .collection("inspections")
     .orderBy("updatedAt", "desc")
     .onSnapshot(function (snapshot) {
+      if (!firebaseUser || firebaseUser.uid !== uid) return;
       cloudInspections = snapshot.docs.map(function (doc) {
         var data = doc.data() || {};
-        data.id = data.id || doc.id;
+        data.id = doc.id;
         data.photos = data.photos || {};
         return data;
+      });
+      inspectionSaves.forEach(function (job) {
+        if (job.uid === uid) updateLocalInspection(job.data);
       });
       firebaseDataLoaded = true;
       inspectionListDirty = true;
@@ -6261,6 +6889,13 @@ function init() {
     if (document.visibilityState === "hidden") flushCurrentInspectionSave();
   });
   window.addEventListener("pagehide", flushCurrentInspectionSave);
+  window.addEventListener("online", flushCurrentInspectionSave);
+  window.addEventListener("beforeunload", function (event) {
+    flushCurrentInspectionSave();
+    if (!inspectionSaves.size && !recordTasks.size && !deletingInspections.size) return;
+    event.preventDefault();
+    event.returnValue = "";
+  });
 
   showTab("home");
 }

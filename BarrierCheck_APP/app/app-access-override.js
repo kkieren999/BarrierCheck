@@ -126,6 +126,7 @@
         return;
       }
 
+      if (!canExitInspectionSession() || typeof confirmInspectionRetention !== "function" || !confirmInspectionRetention()) return;
       var user = firebaseUser;
       var confirmBtn = qs("#accountDeleteConfirmBtn");
       var cancelBtn = qs("#accountDeleteCancelBtn");
@@ -151,6 +152,7 @@
           return null;
         })
         .then(function () {
+          if (!firebaseUser || firebaseUser.uid !== user.uid) throw new Error("The signed-in account changed.");
           return functionsClient.httpsCallable("requestAccountDeletion")({ confirm: "DELETE" });
         })
         .then(function () {
@@ -202,6 +204,7 @@
       firebaseEnabled = true;
 
       firebaseAuth.onAuthStateChanged(function (user) {
+        resetInspectionSession();
         firebaseUser = user || null;
         firebaseDataLoaded = false;
         firebaseApprovalChecked = false;
@@ -230,6 +233,7 @@
         updateAuthUI();
 
         ensureCurrentUserProfile().then(function (profile) {
+          if (firebaseUser !== user) return;
           profile = repairProfileIfNeeded(profile, firebaseUser);
           firebaseApprovalChecked = true;
           currentUserProfile = profile || {};

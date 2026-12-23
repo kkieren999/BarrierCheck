@@ -99,7 +99,7 @@
       var side = card.querySelector('[name="nczSideOfBarrier"]');
       var correct = card.querySelector('[name="nczCorrectSide"]');
       if (side && side.value === "Inside pool area") setValue(side, "");
-      if (correct && correct.value) setValue(correct, "");
+      if (correct && correct.value && correct.value !== "Fail") setValue(correct, "");
 
       var note = card.querySelector(".bcq-auto-note");
       if (note) {
@@ -147,17 +147,17 @@
 
     var priorGateComplete = window.gateComplete;
     if (typeof priorGateComplete === "function" && !priorGateComplete.__bcqRequiredWrapped) {
-      var wrappedGate = function () {
+      var wrappedGate = function (data) {
         if (!priorGateComplete.apply(this, arguments)) return false;
-        var layout = readLayout();
-        var cfg = readQuestionConfig();
-        var cards = Array.prototype.slice.call(document.querySelectorAll(".gate-card"));
-        return cards.every(function (card, index) {
-          if (!card.querySelector('[data-bcq-controller="gateGap"]')) return true;
-          var gate = (layout.gates || [])[index];
-          var meta = gate && cfg.gates && cfg.gates[gate.id] || {};
-          return !!clean(meta.gapObserved);
-        });
+        // Home lists assess saved inspections. Never use another job's open controls.
+        var fields = data && data.fields || {};
+        var layout = parseJson(fields.barrierLayoutConfig, {});
+        var cfg = parseJson(fields.barrierQuestionConfig, {});
+        return (layout.gates || []).length === (data.gateSections || []).length &&
+          (layout.gates || []).every(function (gate) {
+            var meta = cfg.gates && cfg.gates[gate.id];
+            return meta && (meta.gapObserved === "Yes" || meta.gapObserved === "No");
+          });
       };
       wrappedGate.__bcqRequiredWrapped = true;
       window.gateComplete = wrappedGate;
@@ -174,6 +174,7 @@
       var result = originalLoad.apply(this, arguments);
 
       window.setTimeout(function () {
+        if (inspection.id !== window.currentInspectionId) return;
         var layout = readLayout();
         var cfg = readQuestionConfig();
         var changed = false;

@@ -4,12 +4,12 @@
 (function () {
   "use strict";
 
-  var VERSION = "20260810.1";
+  var VERSION = "20261223.1";
   var saveTimer = null;
   var syncTimer = null;
   var syncing = false;
 
-  var MATERIALS = ["Aluminium", "Glass", "Timber", "Chainwire / mesh", "Masonry", "Other"];
+  var MATERIALS = ["Aluminium", "Glass", "Timber", "Chainwire / mesh", "Perforated material", "Masonry", "Other"];
 
   function clean(value) {
     return String(value === undefined || value === null ? "" : value).trim();
@@ -215,14 +215,15 @@
     setValue(select, meta.groundOpeningObserved || "", false);
 
     if (meta.groundOpeningObserved === "No") {
-      label.classList.add("bcq-not-applicable");
-      if (!clearance.value || clearance.dataset.bcqAutoZero === "1") {
+      // A prior measurement must be explicitly corrected. Never conceal it.
+      label.classList.toggle("bcq-not-applicable", !clearance.value || Number(clearance.value) === 0);
+      if (!clearance.value || Number(clearance.value) === 0) {
         clearance.dataset.bcqAutoZero = "1";
         setValue(clearance, "0", true);
       }
     } else if (meta.groundOpeningObserved === "Yes") {
       label.classList.remove("bcq-not-applicable");
-      if (clearance.dataset.bcqAutoZero === "1") {
+      if (clearance.value === "0") {
         clearance.dataset.bcqAutoZero = "0";
         setValue(clearance, "", true);
       }
@@ -234,9 +235,8 @@
   function applyMaterialQuestions(card, material) {
     var aperture = card.querySelector('[name="fenceApertureSize"]');
     var apertureLabel = valueLabel(aperture);
-    var showAperture = /mesh|chainwire/i.test(material || "");
+    var showAperture = /mesh|chainwire|perforated/i.test(material || "") || !!(aperture && aperture.value);
     if (apertureLabel) apertureLabel.classList.toggle("bcq-not-applicable", !showAperture);
-    if (aperture && !showAperture && aperture.value) setValue(aperture, "", true);
 
     var fixings = card.querySelector('[name="fenceFixingsSecure"]');
     var fixingsLabel = valueLabel(fixings);
@@ -313,7 +313,7 @@
     detailedNames.forEach(function (name) {
       var control = card.querySelector('[name="' + name + '"]');
       var label = valueLabel(control);
-      var show = meta.nczClimbables === "Yes";
+      var show = meta.nczClimbables === "Yes" || (control && control.value === "Fail");
       if (label) label.classList.toggle("bcq-not-applicable", !show);
       if (!show && meta.nczClimbables === "No" && control) setValue(control, "N/A", true);
       if (show && control && control.value === "N/A" && control.dataset.bcqAutoNa === "1") setValue(control, "", true);
@@ -342,7 +342,30 @@
     var correctLabel = valueLabel(correctSide);
     var note = ensureNczRuleNote(card);
 
-    if (correctLabel) correctLabel.classList.add("bcq-not-applicable");
+    // Invalidate the previous side's checks. Never erase an existing
+    // failure when changing sides or hiding a derived field.
+    var previous = card.dataset && card.dataset.bcqNczSide || (side && side.value);
+    var next = height > 0 && height < 1800 ? "Outside pool area" : side && side.value;
+    if (card.dataset) {
+      if (meta) card.dataset.qldMaterial = meta.materialType || "";
+      card.dataset.bcqNczSide = next || "";
+    }
+    if (previous && previous !== next) {
+      ["ncz900Provided", "nczNoHandholdsFootholds", "nczProjectionsIndentationsCompliant",
+       "nczHorizontalSurface", "nczHorizontalUnusable", "nczEnds", "nczInsideIntersection",
+       "additionalClearAreaMaintained", "effectiveBarrierHeightMaintained", "nczCompliant",
+       "nczVegetationNonClimbable", "nczObjectsRemoved", "stepsLedgesRaisedAreasClear",
+       "tapsPowerOutletsAssessed", "raisedGardenBedsAssessed"].forEach(function (name) {
+        var control = card.querySelector('[name="' + name + '"]');
+        if (control && control.value !== "Fail") setValue(control, "", true);
+      });
+      var distance = card.querySelector('[name="nczDistance"]');
+      if (distance && Number(distance.value) >= 900) setValue(distance, "", true);
+    }
+    // A stored failure needs explicit review. Deriving the expected side
+    // from height alone cannot overturn the inspector’s recorded result.
+    var unresolved = correctSide && correctSide.value === "Fail";
+    if (correctLabel) correctLabel.classList.toggle("bcq-not-applicable", !unresolved);
 
     if (height > 0 && height < 1800) {
       setValue(side, "Outside pool area", true);
@@ -350,15 +373,17 @@
         side.disabled = true;
         side.classList.add("bcq-derived-select");
       }
-      setValue(correctSide, "Pass", true);
+      if (!unresolved) setValue(correctSide, "Pass", true);
       if (note) note.textContent = "NCZ side derived from the recorded fence height: below 1800 mm, assess the NCZ on the outside (non-pool side) of the barrier.";
     } else if (height >= 1800) {
       if (side) {
         side.disabled = false;
         side.classList.remove("bcq-derived-select");
       }
-      if (side && side.value && side.value !== "Both / requires assessment") setValue(correctSide, "Pass", true);
-      else setValue(correctSide, "", true);
+      if (!unresolved) {
+        if (side && side.value && side.value !== "Both / requires assessment") setValue(correctSide, "Pass", true);
+        else setValue(correctSide, "", true);
+      }
       if (note) note.textContent = (fence.role === "Boundary fence" ? "Boundary fence is 1800 mm or higher. " : "") +
         "Select the NCZ arrangement being relied upon (inside or outside) and inspect that side.";
     } else {
@@ -375,13 +400,16 @@
     var maintainedLabel = valueLabel(maintained);
     if (side && side.value === "Outside pool area") {
       setValue(required, "Yes", true);
+      if (maintained && maintained.value === "N/A" && !(card.querySelector('[name="nczMeshException"]') || {}).value) {
+        setValue(maintained, "", true);
+      }
       if (requiredLabel) requiredLabel.classList.add("bcq-not-applicable");
       if (maintainedLabel) maintainedLabel.classList.remove("bcq-not-applicable");
     } else if (side && side.value === "Inside pool area") {
       setValue(required, "N/A", true);
-      setValue(maintained, "N/A", true);
+      if (maintained && maintained.value !== "Fail") setValue(maintained, "N/A", true);
       if (requiredLabel) requiredLabel.classList.add("bcq-not-applicable");
-      if (maintainedLabel) maintainedLabel.classList.add("bcq-not-applicable");
+      if (maintainedLabel) maintainedLabel.classList.toggle("bcq-not-applicable", maintained.value !== "Fail");
     } else {
       if (requiredLabel) requiredLabel.classList.remove("bcq-not-applicable");
       if (maintainedLabel) maintainedLabel.classList.remove("bcq-not-applicable");
@@ -434,14 +462,14 @@
     setValue(controller.querySelector("[data-bcq-gate-gap-observed]"), meta.gapObserved || "", false);
 
     if (meta.gapObserved === "No") {
-      gapLabel.classList.add("bcq-not-applicable");
-      if (!gapControl.value || gapControl.dataset.bcqAutoZero === "1") {
+      gapLabel.classList.toggle("bcq-not-applicable", !gapControl.value || Number(gapControl.value) === 0);
+      if (!gapControl.value || Number(gapControl.value) === 0) {
         gapControl.dataset.bcqAutoZero = "1";
         setValue(gapControl, "0", true);
       }
     } else if (meta.gapObserved === "Yes") {
       gapLabel.classList.remove("bcq-not-applicable");
-      if (gapControl.dataset.bcqAutoZero === "1") {
+      if (gapControl.value === "0") {
         gapControl.dataset.bcqAutoZero = "0";
         setValue(gapControl, "", true);
       }
@@ -502,6 +530,7 @@
       syncFenceCards();
       syncNczCards();
       syncGateCards();
+      if (window.qldSyncPhysical) window.qldSyncPhysical();
       applyDetailsDrivenSuggestions();
       writeConfig(readConfig());
       if (typeof window.updateRequiredFieldMarkers === "function") window.updateRequiredFieldMarkers();
@@ -524,7 +553,7 @@
       var meta = fenceMeta(cfg, fenceId);
       meta[target.getAttribute("data-bcq-field")] = target.value;
       writeConfig(cfg);
-      scheduleSync();
+      syncAll();
       scheduleSave();
       return;
     }
@@ -537,7 +566,7 @@
       if (fence) {
         fenceMeta(cfg, fence.id).groundOpeningObserved = target.value;
         writeConfig(cfg);
-        scheduleSync();
+        syncAll();
         scheduleSave();
       }
       return;
@@ -551,7 +580,7 @@
       if (nczFence) {
         fenceMeta(cfg, nczFence.id).nczClimbables = target.value;
         writeConfig(cfg);
-        scheduleSync();
+        syncAll();
         scheduleSave();
       }
       return;
@@ -565,13 +594,17 @@
       if (gate) {
         gateMeta(cfg, gate.id).gapObserved = target.value;
         writeConfig(cfg);
-        scheduleSync();
+        syncAll();
         scheduleSave();
       }
       return;
     }
 
-    if (target.matches('[name="fenceHeight"], [name="nczSideOfBarrier"], [name="poolType"], [data-fence-field="role"], [data-fence-field="location"], [data-component-key]')) {
+    if (target.matches('[name="fenceHeight"], [name="nczSideOfBarrier"], [name="nczMeshException"]')) {
+      syncAll();
+      return;
+    }
+    if (target.matches('[name="poolType"], [data-fence-field="role"], [data-fence-field="location"], [data-component-key]')) {
       scheduleSync();
     }
   }
@@ -587,19 +620,6 @@
   }
 
   function patchLifecycle() {
-    var originalStart = window.startNewInspection;
-    if (typeof originalStart === "function" && !originalStart.__bcqWrapped) {
-      var wrappedStart = function () {
-        var result = originalStart.apply(this, arguments);
-        var field = configField();
-        if (field) field.value = JSON.stringify({ version: VERSION, fences: {}, gates: {} });
-        scheduleSync();
-        return result;
-      };
-      wrappedStart.__bcqWrapped = true;
-      window.startNewInspection = wrappedStart;
-    }
-
     var originalLoad = window.loadInspectionIntoForm;
     if (typeof originalLoad === "function" && !originalLoad.__bcqWrapped) {
       var wrappedLoad = function () {
@@ -620,9 +640,12 @@
 
     document.addEventListener("change", handleConfigChange);
     document.addEventListener("input", function (event) {
-      if (event.target && event.target.matches('[name="fenceHeight"]')) {
-        scheduleSync();
-      }
+      if (!event.target) return;
+      if (event.target.matches('[name="nczSideOfBarrier"],[name="nczMeshException"]')) syncAll();
+      // Do not switch a 1,800 mm inside assessment to outside midway
+      // through typing a new four-digit measurement. Validate on change,
+      // and independently check height versus side in every report.
+      if (event.target.matches('[name="fenceHeight"]') && Number(event.target.value) >= 1000) syncAll();
     });
     document.addEventListener("barriercheck:layout-changed", scheduleSync);
 

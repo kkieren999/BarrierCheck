@@ -6,18 +6,9 @@
   "use strict";
 
   window.BARRIER_CHECK_REPORT_LOGIC = {
-    version: "20261005.1",
-
-    // When the detailed inspection already contains the equivalent failure,
-    // omit the duplicated high-level safety/outcome check from the client report.
-    duplicateRules: {
-      "safety-windowopeningrestricted": ["window-opening-restricted"],
-      "safety-screenbarsmeshfixed": ["window-screen-bars-fixed"],
-      "safety-fixingsrequiretools": ["window-fixings-tools"],
-      "safety-dooraccesscompliant": ["door-compliant"],
-      "safety-directbuildingaccesscontrolled": ["barrier-building-access-controlled"]
-    },
-
+    version: "20261223.1",
+    // Group related checks within a structure only. Keep all measurements
+    // and checks, even when a broader check fails elsewhere.
     scenarios: [
       {
         id: "ncz-ledge-reduces-effective-height",
@@ -253,11 +244,11 @@
         consume: ["door-self-closing", "door-self-latching", "door-compliant"],
         title: "Door / building access arrangement is not compliant",
         problem: "The recorded self-closing and/or self-latching failure at {item} is contributing to the overall building-access barrier failure.",
-        why: "A door used as part of an access-control arrangement must operate reliably as a complete system.",
+        why: "An ordinary outdoor pool requires separation from direct building door access. For a permitted indoor pool doorset, confirm that all access controls operate reliably.",
         requirement: "The applicable building-access arrangement must satisfy the required closing, latching and access-control provisions.",
         rectificationOptions: [
-          "Adjust, repair or replace the failed closing/latching components identified in the inspection.",
-          "Correct alignment or hardware issues that prevent reliable operation.",
+          "First check the access route. Provide a compliant intervening barrier for direct building access to an outdoor pool.",
+          "For a permitted doorset, correct any alignment, closing or latching fault.",
           "Reassess the complete door/access arrangement after rectification."
         ]
       },
