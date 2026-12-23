@@ -1,0 +1,48 @@
+name: Deploy Ask BarrierAI
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "functions/ask-*.js"
+      - "functions/index.js"
+      - ".github/workflows/ask-barrier-ai.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: barriercheck-functions-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - name: Check question handling and inspection regressions
+        run: node --test functions/ask-*.test.js BarrierCheck_APP/app/tests/*.cjs
+      - name: Install functions and verify exports
+        working-directory: functions
+        run: |
+          npm install --omit=dev --no-audit --no-fund
+          npm run lint
+          node -e "if (!require('./index').askBarrierAI) process.exit(1)"
+      - name: Deploy only the inspection assistant
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        shell: bash
+        run: |
+          set -eu
+          test -n "$FIREBASE_SERVICE_ACCOUNT_JSON"
+          export GOOGLE_APPLICATION_CREDENTIALS="$(mktemp)"
+          trap 'rm -f "$GOOGLE_APPLICATION_CREDENTIALS"' EXIT
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT_JSON" > "$GOOGLE_APPLICATION_CREDENTIALS"
+          unset FIREBASE_SERVICE_ACCOUNT_JSON
+          npx --yes firebase-tools@15.22.3 deploy --only functions:askBarrierAI --project barriercheck-32290 --non-interactive
