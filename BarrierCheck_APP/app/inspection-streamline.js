@@ -341,13 +341,6 @@
     });
   }
 
-  function removeInspectionNotes() {
-    var notes = document.querySelector('[name="inspectionNotes"]');
-    if (!notes) return;
-    var field = notes.closest("label.field") || notes.parentElement;
-    if (field) field.remove();
-  }
-
   function buildBarrierOverview() {
     var barrier = document.querySelector("#barrier .barrier-check-list");
     if (!barrier) return;
@@ -363,7 +356,11 @@
 
     var body = overview.querySelector(".barrier-check-body");
     if (!body) return;
-    body.innerHTML = [
+    // Append the layout editor without discarding the original whole-enclosure
+    // fields, comments or photo widget (including values from earlier records).
+    var editor = document.createElement("div");
+    body.prepend(editor);
+    editor.innerHTML = [
       '<p class="streamline-overview-intro">Define the physical pool enclosure here. BarrierCheck will use these names to create the matching Fence, NCZ and Gate inspection sections automatically.</p>',
       '<label class="field full"><span>Barrier configuration</span><select id="streamlineBarrierConfiguration">',
       '<option value="">Select configuration</option>',
@@ -377,11 +374,10 @@
       '<div class="streamline-layout-block"><h4>Gates</h4><p>Define each gate once. Matching Gate sections will be created automatically.</p><div id="streamlineGateEditors"></div><button id="streamlineAddGate" class="streamline-add" type="button">+ Add gate</button></div>',
       '<div class="streamline-layout-block"><h4>Additional barrier components</h4><p>Select only the extra features that apply to this property.</p><div id="streamlineComponentEditors" class="streamline-components"></div></div>',
       '<label class="field full"><span>Barrier layout notes (optional)</span><textarea id="streamlineBarrierNotes" placeholder="Only add notes that help explain an unusual or complex barrier layout."></textarea></label>',
-      '<div class="streamline-evidence-group"><h4>Overall barrier photo</h4><div class="photo-widget" data-photo-area="barrier-location"><button class="camera-btn" type="button">+ Overall Barrier Photo</button><input type="file" accept="image/*" capture="environment" multiple hidden><div class="photo-grid"></div></div></div>',
       '<textarea class="streamline-hidden" data-save name="barrierLayoutConfig" aria-hidden="true" tabindex="-1"></textarea>'
     ].join("");
 
-    bindOverviewEvents(body);
+    bindOverviewEvents(editor);
   }
 
   function bindOverviewEvents(body) {
@@ -401,30 +397,47 @@
         scheduleSave();
         return;
       }
-      var removeFence = target.closest("[data-remove-fence]");
-      if (removeFence) {
-        if (layoutState.fences.length <= 1) return;
-        var fenceId = removeFence.getAttribute("data-remove-fence");
-        layoutState.fences = layoutState.fences.filter(function (item) { return item.id !== fenceId; });
-        renderLayoutEditors();
-        syncLayoutToInspection(true);
-        scheduleSave();
-        return;
-      }
-      var removeGate = target.closest("[data-remove-gate]");
-      if (removeGate) {
-        if (layoutState.gates.length <= 1) return;
-        var gateId = removeGate.getAttribute("data-remove-gate");
-        layoutState.gates = layoutState.gates.filter(function (item) { return item.id !== gateId; });
-        renderLayoutEditors();
-        syncLayoutToInspection(true);
-        scheduleSave();
-      }
+      var button = target.closest("[data-remove-fence], [data-remove-gate]");
+      if (button) removeLayoutItem(button.dataset.removeFence || button.dataset.removeGate, !!button.dataset.removeGate);
     });
 
     body.addEventListener("input", handleOverviewChange);
     body.addEventListener("change", handleOverviewChange);
   }
+
+  function removeLayoutItem(id, isGate) {
+    if (!layoutState || !id) return;
+    var entries = isGate ? layoutState.gates : layoutState.fences;
+    var index = entries.findIndex(function (entry) { return entry.id === id; });
+    if (entries.length <= 1 || index < 0) return;
+    var cards = Array.from(document.querySelectorAll(".fence-card[data-layout-id]"))
+      .filter(function (card) { return card.dataset.layoutId === id; });
+    if (cards.length !== (isGate ? 1 : 2) || !window.retainRemovedSection) {
+      alert("Cannot safely identify all linked records. Reopen the inspection before removing a structure.");
+      return;
+    }
+    var label = isGate ? gateDisplayName(entries[index], index) : fenceDisplayName(entries[index], index);
+    var reason = window.prompt("Remove " + label + (isGate ? "" : " and its NCZ") +
+      "? Record why this is no longer part of the assessment, including how any failures were resolved.");
+    if (!reason || !reason.trim()) return;
+    if (!cards.every(function (card) { return window.retainRemovedSection(card, reason.trim()); })) return;
+    cards.forEach(function (card) { card.remove(); });
+    entries.splice(index, 1);
+    entries.forEach(function (entry, i) { entry.index = i; });
+    renderLayoutEditors();
+    syncLayoutToInspection();
+    applyComponentVisibility();
+    scheduleSave();
+  }
+
+  document.addEventListener("click", function (event) {
+    var remove = event.target.closest && event.target.closest(".remove-section-btn");
+    var card = remove && remove.closest(".fence-card[data-layout-id]");
+    if (!card) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    removeLayoutItem(card.dataset.layoutId, card.classList.contains("gate-card"));
+  }, true);
 
   function handleOverviewChange(event) {
     var target = event.target;
@@ -464,7 +477,15 @@
     }
 
     if (target.matches("[data-component-key]")) {
-      layoutState.components[target.getAttribute("data-component-key")] = !!target.checked;
+      var key = target.dataset.componentKey;
+      var wrapper = document.querySelector(".streamline-additional-components");
+      if (!target.checked && wrapper && wrapper.querySelector('[data-component="' + key + '"] .fence-card')) {
+        target.checked = true;
+        alert("Resolve or remove the recorded checks for this component before deselecting it.");
+        return;
+      }
+      layoutState.components[key] = !!target.checked;
+      if (target.checked && wrapper) wrapper.open = true;
     }
 
     syncLayoutToInspection();
@@ -529,7 +550,7 @@
           '<div class="group-title-row"><span class="group-number">A</span><h3>Identity / Location</h3></div>' +
           '<div class="form-grid">' +
             '<label class="field full"><span>Fence run</span><input data-save name="fenceLocation" type="text" readonly><small class="streamline-defined-note">Defined in Barrier Overview / Layout</small></label>' +
-            '<label class="field"><span>Fence material / type</span><select data-save name="fenceType"><option value="">Select type</option><option>Aluminium</option><option>Glass</option><option>Timber</option><option>Chainwire / mesh</option><option>Masonry</option><option>Other</option></select></label>' +
+            '<label class="field"><span>Fence material / type</span><select data-save name="fenceType"><option value="">Select type</option><option>Aluminium</option><option>Glass</option><option>Timber</option><option>Chainwire / mesh</option><option>Perforated material</option><option>Masonry</option><option>Other</option></select></label>' +
             '<label class="field"><span>Fence material / finish safe</span><select data-save name="fenceMaterialFinishSafe"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
           '</div>' +
         '</div>' +
@@ -537,10 +558,11 @@
         '<div class="details-group numbered-group">' +
           '<div class="group-title-row"><span class="group-number">B</span><h3>Measurements / Physical Compliance</h3></div>' +
           '<div class="form-grid">' +
-            '<label class="field"><span>Effective height (mm)</span><input data-save name="fenceHeight" type="number" placeholder="1200"></label>' +
-            '<label class="field"><span>Ground clearance (mm)</span><input data-save name="fenceGroundClearance" type="number" placeholder="100"></label>' +
+            '<label class="field"><span>Effective height on the selected NCZ side (mm)</span><input data-save name="fenceHeight" type="number" min="0" step="any" placeholder="1200"></label>' +
+            '<label class="field"><span>Ground clearance (mm)</span><input data-save name="fenceGroundClearance" type="number" min="0" step="any" placeholder="100"></label>' +
             '<label class="field"><span>Openings / gaps compliant</span><select data-save name="fenceGaps"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
-            '<label class="field"><span>Mesh / perforated aperture size (mm)</span><input data-save name="fenceApertureSize" type="number" placeholder="If applicable"></label>' +
+            '<label class="field"><span>Largest opening (mm). Over 13 up to 100 requires 1800 mm height</span><input data-save name="fenceApertureSize" type="number" min="0" step="any" placeholder="If applicable"></label>' +
+            '<label class="field" data-qld-if="mesh"><span>Mesh restrained at top and bottom by rails or strainer wire</span><select data-save name="fenceMeshRestraints"><option value=""></option><option>Pass</option><option>Fail</option></select></label>' +
           '</div>' +
         '</div>' +
         '<div class="details-group numbered-group">' +
@@ -566,7 +588,7 @@
             '<input class="streamline-hidden" data-save name="nczObjectType" value="Fence run NCZ" aria-hidden="true">' +
             '<input class="streamline-hidden" data-save name="nczBarrierRole" value="" aria-hidden="true">' +
             '<label class="field"><span>NCZ side of barrier</span><select data-save name="nczSideOfBarrier"><option value=""></option><option>Inside pool area</option><option>Outside pool area</option><option>Both / requires assessment</option></select></label>' +
-            '<label class="field"><span>Minimum clear distance observed (mm)</span><input data-save name="nczDistance" type="number" placeholder="900"></label>' +
+            '<label class="field"><span>Minimum clear distance to a usable climbing aid, if present (mm)</span><input data-save name="nczDistance" type="number" min="0" step="any" placeholder="900"></label>' +
           '</div>' +
         '</div>' +
         '<div class="streamline-evidence-group"><h4>Evidence Photos</h4><div class="photo-widget" data-photo-area="climbability-' + number + '"><button class="camera-btn" type="button">+ Evidence Photo</button><input type="file" accept="image/*" capture="environment" multiple hidden><div class="photo-grid"></div></div></div>' +
@@ -578,6 +600,11 @@
             '<label class="field"><span>No handholds or footholds in NCZ</span><select data-save name="nczNoHandholdsFootholds"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
             '<label class="field"><span>Projections / indentations compliant</span><select data-save name="nczProjectionsIndentationsCompliant"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
             '<label class="field"><span>Horizontal surface over 10mm?</span><select data-save name="nczHorizontalSurface"><option value=""></option><option>Yes</option><option>No</option><option>N/A</option></select></label>' +
+            '<label class="field" data-qld-if="horizontal"><span>Surface cannot give a child a usable handhold or foothold</span><select data-save name="nczHorizontalUnusable"><option value=""></option><option>Pass</option><option>Fail</option></select></label>' +
+            '<label class="field" data-qld-if="outside"><span>900 mm extension and clear area beyond ends and intersections</span><select data-save name="nczEnds"><option value=""></option><option>Pass</option><option>Fail</option></select></label>' +
+            '<label class="field" data-qld-if="inside"><span>Inside NCZ clear or complying intersecting barrier top no wider than 50 mm</span><select data-save name="nczInsideIntersection"><option value=""></option><option>Pass</option><option>Fail</option></select></label>' +
+            '<label class="field" data-qld-if="meshException"><span>Optional MP 3.4 item 12 exception for qualifying mesh or perforated material</span><select data-save name="nczMeshException"><option value=""></option><option>2400 mm or higher</option><option>1800 mm plus figure 17(b) cranked top</option></select></label>' +
+            '<label class="field" data-qld-if="exception"><span>Evidence for item 12 including clause 2.3.2 and figure 17 checks</span><input data-save name="nczExceptionBasis" type="text" /></label>' +
           '</div>' +
         '</div>' +
         '<div class="details-group numbered-group">' +
@@ -626,6 +653,7 @@
     card.setAttribute("data-section", "climbabilityItem");
     card.innerHTML = nczTemplate(number);
 
+    if (window.ensureRecordId) window.ensureRecordId(card, data && data.recordId);
     if (typeof window.prepareBlankDropdowns === "function") window.prepareBlankDropdowns(card);
     if (typeof window.bindSaveEvents === "function") window.bindSaveEvents(card);
     var widget = card.querySelector(".photo-widget");
@@ -657,6 +685,10 @@
 
   function applyComponentVisibility() {
     if (!layoutState) return;
+    if (layoutState.fences.some(function (fence) { return fence.role === "Boundary fence"; }) ||
+        layoutState.configuration === "Pool fence + boundary fence") {
+      layoutState.components.boundary = true;
+    }
     var wrapper = document.querySelector(".streamline-additional-components");
     if (!wrapper) return;
     var groups = Array.prototype.slice.call(wrapper.querySelectorAll(".barrier-check-group"));
@@ -665,8 +697,15 @@
       var text = heading ? heading.textContent : "";
       var definition = COMPONENTS.find(function (component) { return text.indexOf(component.match) !== -1; });
       if (!definition) return;
+      group.dataset.component = definition.key;
+      // Never hide a previous check, even on records saved before selection tracking.
+      if (group.querySelector(".fence-card")) layoutState.components[definition.key] = true;
       group.hidden = !layoutState.components[definition.key];
+      var toggle = document.querySelector('[data-component-key="' + definition.key + '"]');
+      if (toggle) toggle.checked = !group.hidden;
     });
+    wrapper.hidden = !Object.values(layoutState.components).some(Boolean);
+    writeLayoutField();
   }
 
   function moveGateAddButton() {
@@ -702,6 +741,7 @@
     cards.forEach(function (card, index) {
       var fence = layoutState.fences[index];
       if (!fence) return;
+      card.dataset.layoutId = fence.id;
       var display = fenceDisplayName(fence, index);
       var title = card.querySelector(".streamline-card-summary h3") || card.querySelector("h3");
       if (title) title.textContent = display;
@@ -726,6 +766,7 @@
     cards.forEach(function (card, index) {
       var fence = layoutState.fences[index];
       if (!fence) return;
+      card.dataset.layoutId = fence.id;
       var display = fenceDisplayName(fence, index);
       var title = card.querySelector(".streamline-card-summary h3") || card.querySelector("h3");
       if (title) title.textContent = "NCZ — " + display;
@@ -733,10 +774,6 @@
       var role = card.querySelector('[name="nczBarrierRole"]');
       if (location && location.value !== display) location.value = display;
       if (role) role.value = fence.role || "";
-      if (fence.role === "Boundary fence") {
-        var side = card.querySelector('[name="nczSideOfBarrier"]');
-        if (side && !side.value) side.value = "Inside pool area";
-      }
     });
   }
 
@@ -755,6 +792,7 @@
     cards.forEach(function (card, index) {
       var gate = layoutState.gates[index];
       if (!gate) return;
+      card.dataset.layoutId = gate.id;
       var display = gateDisplayName(gate, index);
       var title = card.querySelector(".fence-card-head h3") || card.querySelector("h3");
       if (title) title.textContent = display;
@@ -782,10 +820,21 @@
   }
 
   function initialiseLayoutFromForm() {
-    layoutState = readSavedLayout() || inferLayoutFromSections();
+    var saved = readSavedLayout();
+    var actual = inferLayoutFromSections();
+    layoutState = saved || actual;
+    // Preserve orphaned cards from legacy jobs instead of truncating evidence.
+    ["gates", "fences"].forEach(function (kind) {
+      var count = kind === "fences" ? Math.max(actual.fences.length, document.querySelectorAll(".climbability-card").length) : actual.gates.length;
+      while (layoutState[kind].length < count) {
+        var i = layoutState[kind].length;
+        layoutState[kind].push(actual[kind][i] || { id: uid("fence"), role: "Internal pool fence", index: i });
+      }
+    });
     renderLayoutEditors();
     syncLayoutToInspection();
     applyComponentVisibility();
+    if (window.refreshQldWorkflow) window.refreshQldWorkflow();
   }
 
   function patchCompletionRules() {
@@ -793,7 +842,7 @@
       var fields = data && data.fields || {};
       var config = null;
       try { config = fields.barrierLayoutConfig ? normaliseLayout(JSON.parse(fields.barrierLayoutConfig)) : null; } catch (error) { config = null; }
-      if (!config || !config.configuration || !config.fences.length) return false;
+      if (!config || !config.configuration || !config.fences.length || !window.qldSectionGaps || window.qldSectionGaps(data, "barrier").length) return false;
       var sections = data && data.fenceSections || [];
       if (sections.length !== config.fences.length) return false;
       return sections.every(function (section) {
@@ -808,7 +857,7 @@
       var fields = data && data.fields || {};
       var config = null;
       try { config = fields.barrierLayoutConfig ? normaliseLayout(JSON.parse(fields.barrierLayoutConfig)) : null; } catch (error) { config = null; }
-      if (!config || !config.fences.length) return false;
+      if (!config || !config.fences.length || !window.qldSectionGaps || window.qldSectionGaps(data, "climbability").length) return false;
       var sections = data && data.climbabilitySections || [];
       if (sections.length !== config.fences.length) return false;
       var required = [
@@ -878,7 +927,6 @@
   function prepareUi() {
     injectStyles();
     setupAddressAutocomplete();
-    removeInspectionNotes();
     buildBarrierOverview();
     rebuildNczPage();
     groupAdditionalBarrierComponents();
@@ -896,6 +944,7 @@
   window.fenceTemplate = fenceTemplate;
   window.addClimbabilitySection = addStreamlinedClimbabilitySection;
   window.renumberClimbabilitySections = function () { syncNczCards(); };
+  window.resetBarrierLayoutState = function () { layoutState = null; };
   patchCompletionRules();
   patchLifecycle();
   prepareUi();

@@ -1,12 +1,12 @@
 // BarrierCheck customer-facing rectification guidance library.
-// Version-controlled content only. This file is intentionally not wired into the report yet.
+// Version-controlled advice for the customer report.
 // The inspection rule engine remains the source of the actual pass/fail decision.
 (function () {
   "use strict";
 
   window.BARRIER_CHECK_RECTIFICATION_LIBRARY = {
     schemaVersion: "1.0",
-    contentVersion: "2026-08-10-draft1",
+    contentVersion: "2026-12-23-qld3",
     jurisdiction: "Queensland",
     status: "draft-for-review",
     reportPolicy: {
@@ -146,7 +146,7 @@
         customerTitle: "Climbable object is within the non-climbable zone",
         customerProblemTemplate: "A climbable object at {location} was recorded within the required non-climbable zone of the pool barrier.",
         whyItMatters: "Furniture, vegetation, equipment, ledges and similar objects can provide a handhold or foothold that helps a young child climb the barrier.",
-        requirementSummary: "The applicable non-climbable zone must be kept free of accessible climbing aids. For fences where the outside NCZ applies, Queensland guidance commonly describes keeping climbable objects 900 mm away from the outside and maintaining the applicable clear area on the inside.",
+        requirementSummary: "The applicable non-climbable zone must be kept free of accessible climbing aids. For an outside NCZ, maintain the required additional clear area outside and extend the NCZ 900 mm beyond fence ends and intersections. Check the applicable inside clearance too.",
         sources: [
           { document: "AS 1926.1—2007", clause: "2.1 and applicable NCZ provisions" },
           { document: "Queensland Development Code MP 3.4", clause: "Schedule 1 modifications 6–11" }

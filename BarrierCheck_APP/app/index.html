@@ -5,25 +5,27 @@
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
 <title>BarrierCheck Pool Inspection Software</title>
-<link href="./styles.css?v=20260616barriercheck1" rel="stylesheet"/>
+<link href="./styles.css?v=20261223qld3" rel="stylesheet"/>
 <script defer="" src="https://www.gstatic.com/firebasejs/10.13.2/firebase-app-compat.js"></script>
 <script defer="" src="https://www.gstatic.com/firebasejs/10.13.2/firebase-auth-compat.js"></script>
 <script defer="" src="https://www.gstatic.com/firebasejs/10.13.2/firebase-firestore-compat.js"></script>
 <script defer="" src="https://www.gstatic.com/firebasejs/10.13.2/firebase-storage-compat.js"></script>
 <script defer="" src="https://www.gstatic.com/firebasejs/10.13.2/firebase-functions-compat.js"></script>
-<script defer src="./script.js?v=20261005report4"></script>
-<script defer src="./inspection-streamline.js?v=20261005perf1"></script>
-<script defer src="./inspection-streamline-order-fix.js?v=20260922main1"></script>
-<script defer src="./address-autocomplete-layout-fix.js?v=20260922main1"></script>
-<script defer src="./inspection-question-rules.js?v=20261005perf1"></script>
-<script defer src="./inspection-question-rules-compat-fix.js?v=20261005perf1"></script>
-<script defer src="./rectification-library.js?v=20260922main1"></script>
-<script defer src="./report-logic-bank.js?v=20261005logic1"></script>
-<script defer src="./customer-report-v2.js?v=20261005report7"></script>
-<script defer src="./firebase-config.js?v=20260922main1"></script>
-<script defer src="./app-access-override.js?v=20260922main1"></script>
-<script defer src="./runtime-fixes.js?v=20261005perf1"></script>
-<script defer src="./irongate-import.js?v=20261006ig1"></script>
+<script defer src="./script.js?v=20261223qld3"></script>
+<script defer src="./qld-physical.js?v=20261223qld3"></script>
+<script defer src="./inspection-streamline.js?v=20261223qld3"></script>
+<script defer src="./address-autocomplete-layout-fix.js?v=20261223qld3"></script>
+<script defer src="./inspection-question-rules.js?v=20261223qld3"></script>
+<script defer src="./inspection-question-rules-compat-fix.js?v=20261223qld3"></script>
+<script defer src="./qld-workflow.js?v=20261223qld3"></script>
+<script defer src="./rectification-library.js?v=20261223qld3"></script>
+<script defer src="./report-logic-bank.js?v=20261223qld3"></script>
+<script defer src="./customer-report-v2.js?v=20261223qld3"></script>
+<script defer src="./firebase-config.js?v=20261223qld3"></script>
+<script defer src="./app-access-override.js?v=20261223qld3"></script>
+<script defer src="./runtime-fixes.js?v=20261223qld3"></script>
+<script defer src="./inspection-archive.js?v=20261223qld3"></script>
+<script defer src="./irongate-import.js?v=20261223qld3"></script>
 </head>
 <body class="auth-checking">
 <div class="app-shell">
@@ -216,7 +218,7 @@
 <div class="details-check-body">
 <div class="form-grid">
 <label class="field">
-<span>Can hold 300mm or more of water</span>
+<span>Can hold water to a depth of 300 mm or more</span>
 <select data-save="" name="holds300mmWater">
 <option>Yes</option>
 <option>No</option>
@@ -266,6 +268,15 @@
 <option>Unknown</option>
 </select>
 </label>
+<label class="field"><span>Lot and plan or property identifier</span><input data-save name="lotPlan" placeholder="Lot 1 on RP…" /></label>
+<label class="field"><span>Pool or spa being assessed</span><input data-save name="poolIdentifier" placeholder="e.g. Rear pool" /></label>
+<label class="field"><span>Pool setting</span><select data-save name="poolSetting"><option>Outdoor</option><option>Indoor</option><option>Unknown</option></select></label>
+<label class="field"><span>Number of pools and spas on this property</span><input type="number" data-save name="poolCount" min="1" step="1" placeholder="Required for multiple pools" /></label>
+<div class="field full" id="qldOtherPools" hidden>
+<p class="helper-text">Include every pool and spa on this lot. Add each barrier to the layout or reference a separate full inspection. Check each CPR sign.</p>
+<div id="otherPoolSections"></div>
+<button id="addOtherPool" class="add-section-btn" type="button">+ Add another pool or spa</button>
+</div>
 <label class="field full">
 <span>Classification Comments / Recommendation</span>
 <textarea data-save="" name="poolClassificationComments" placeholder="Notes about pool type, regulated pool status, multiple pools, shared pool status or classification issues..."></textarea>
@@ -315,7 +326,7 @@
 <i></i>
 </label>
 <label class="toggle-field">
-<span>Approvals / exemptions / variations checked if provided</span>
+<span>Approvals, exemptions, variations and appeals investigated</span>
 <input data-save="" name="approvalsExemptionsChecked" type="checkbox"/>
 <i></i>
 </label>
@@ -325,7 +336,11 @@
 <i></i>
 </label>
 </div>
-<label class="field full notes-field">
+<label class="field full"><span>Basis of assessment</span>
+<select data-save name="assessmentBasis"><option>Standard requirements</option><option>Approved variation or alternative solution</option><option>Exemption</option><option>Appeal decision</option><option>Enquiries pending</option></select></label>
+<label class="field full"><span>Enquiries, authority, reference and conditions</span>
+<textarea data-save name="approvalReference" placeholder="State what you verified, dates, conditions and the specific checks affected. A reference cannot automatically override a failure."></textarea></label>
+<label class="field full">
 <span>Pre-inspection Notes</span>
 <textarea data-save="" name="preInspectionNotes" placeholder="Access notes, hazards, pool register notes, owner information, approvals, exemptions, variations or other relevant facts..."></textarea>
 </label>
@@ -458,7 +473,7 @@
 </select>
 </label>
 <label class="field">
-<span>Pool area free of unrelated structures</span>
+<span>Pool area free of unrelated structures that compromise compliance</span>
 <select data-save="" name="poolAreaFreeOfUnrelatedStructures">
 <option>Pass</option>
 <option>Fail</option>
@@ -932,7 +947,7 @@
 <span class="group-number">1</span>
 <div>
 <h3>CPR / Resuscitation Sign Checks</h3>
-<p>Sign presence, visibility, durability, size and content.</p>
+<p>Check each sign against Building Regulation 2021, s 13.</p>
 </div>
 </div>
 <span aria-hidden="true" class="modern-collapse-btn">
@@ -942,43 +957,43 @@
 <div class="safety-check-body">
 <div class="form-grid">
 <label class="field">
-<span>CPR sign present</span>
+<span>CPR sign attached to barrier or displayed near pool</span>
 <select data-save="" name="cprSignPresentSafety">
 <option>Pass</option>
 <option>Fail</option>
-<option>N/A</option>
+
 </select>
 </label>
 <label class="field">
-<span>Visible from pool area</span>
+<span>Conspicuous and easily visible to anyone near the pool</span>
 <select data-save="" name="cprSignVisible">
 <option>Pass</option>
 <option>Fail</option>
-<option>N/A</option>
+
 </select>
 </label>
 <label class="field">
-<span>Weatherproof / durable</span>
+<span>Legible, durable and weatherproof text and diagrams</span>
 <select data-save="" name="cprSignWeatherproof">
 <option>Pass</option>
 <option>Fail</option>
-<option>N/A</option>
+
 </select>
 </label>
 <label class="field">
-<span>Minimum size checked</span>
+<span>At least 300 mm × 300 mm</span>
 <select data-save="" name="cprSignMinimumSize">
 <option>Pass</option>
 <option>Fail</option>
-<option>N/A</option>
+
 </select>
 </label>
 <label class="field">
-<span>Content appears compliant</span>
+<span>Prominent emergency actions and first aid including CPR under ANZCOR Guideline 8 (January 2016)</span>
 <select data-save="" name="cprSignContentCompliant">
 <option>Pass</option>
 <option>Fail</option>
-<option>N/A</option>
+
 </select>
 </label>
 <label class="field full">
@@ -1137,7 +1152,7 @@
 <span class="group-number">6</span>
 <div>
 <h3>Inspection Outcome Checks</h3>
-<p>Final result, certificate readiness, notices and reinspection.</p>
+<p>Review outstanding checks on Summary before finalising. A proposed Pass cannot override a defect.</p>
 </div>
 </div>
 <span aria-hidden="true" class="modern-collapse-btn">
@@ -1146,8 +1161,15 @@
 </summary>
 <div class="safety-check-body">
 <div class="form-grid">
+<label class="field full"><span>Does a noncomplying pool present extreme danger to young children?</span>
+<select data-save name="extremeDanger"><option>No</option><option>Yes</option></select></label>
+<div id="dangerAction" class="field full qld-alert" role="alert" hidden>
+<strong>Notify the relevant council as soon as practicable.</strong> Give a pool safety complaint notice with the location. Do not wait for routine follow-up. BarrierCheck does not send it.
+</div>
+<label class="field full"><span>Urgent notification record, if applicable</span>
+<textarea data-save name="dangerRecord" placeholder="Council, pool location, action taken, date, time and complaint reference"></textarea></label>
 <label class="field">
-<span>Overall Result</span>
+<span>Inspector’s proposed result</span>
 <select data-save="" name="overallInspectionResult">
 <option>Pending</option>
 <option>Pass</option>
@@ -1187,10 +1209,32 @@
 </select>
 </label>
 <label class="field full">
-<span>Final Notes</span>
+<span>Reasons for the decision and any outstanding actions</span>
 <textarea data-save="" name="finalInspectionNotes" placeholder="Final inspection notes, outcome, required actions, reinspection details or certificate/nonconformity information..."></textarea>
 </label>
 </div>
+<details class="qld-followup" id="qldFollowup">
+<summary>Official documents and follow-up</summary>
+<p class="helper-text">This customer guide cannot issue a Form 23 certificate or serve as a nonconformity notice. Record official documents separately. Use Form 26 or a notice satisfying s 246AB of the Building Act 1975, including reasons, defects, required work, reinspection conditions, council notification and appeal rights.</p>
+<div class="form-grid">
+<label class="field full"><span>Notice or exception pathway</span>
+<select name="noticePath" data-save><option>Notice required</option><option>Passing reinspection within two business days</option><option>Agreed inspector minor repairs</option><option>Other documented pathway</option></select></label>
+<label class="field"><span>Minor repairs agreed</span><input data-save type="date" name="repairAgreementDate"/></label>
+<label class="field"><span>Repair work completed</span><input data-save type="date" name="repairFinishedDate"/></label>
+<label class="field full"><span>Agreement, repairs, original defects and follow-up record</span><textarea data-save name="repairNotes" placeholder="Include authority for any other pathway and link the separate reinspection record."></textarea></label>
+<label class="field"><span>Official Form 23 or notice reference</span><input data-save name="officialRecordRef" /></label>
+<label class="field"><span>Official document given on</span><input type="date" data-save name="officialRecordDate"/></label>
+<label class="field"><span>Reinspection requested on</span><input data-save type="date" name="reinspectionRequestedDate"/></label>
+<label class="field"><span>Agreed extended date, if any</span><input data-save type="date" name="agreedReinspectionDate"/></label>
+<label class="field"><span>Reinspected on</span><input data-save type="date" name="reinspectedDate"/></label>
+<label class="field"><span>Reinspection result</span><select data-save name="recheckOutcome"><option>Complying</option><option>Not complying</option><option>Pending</option></select></label>
+<label class="field"><span>Council notified and notice copy sent</span><input type="date" data-save name="councilNotifiedDate"/></label>
+<label class="field"><span>Council reference</span><input data-save name="councilReference"/></label>
+<label class="field full"><span>Public and local holidays affecting this job</span><input data-save name="excludedDays" placeholder="YYYY-MM-DD, YYYY-MM-DD" /></label>
+</div>
+<p class="helper-text">Dates are planning reminders. Saturdays, Sundays and entered holidays are excluded from business days. Check applicable holidays, service, extensions and deadlines independently. No automatic notifications are sent.</p>
+<div id="qldDiary" aria-live="polite"></div>
+</details>
 <div class="photo-widget" data-photo-area="inspection-outcome">
 <button class="camera-btn" type="button">+ Evidence Photo</button>
 <input accept="image/*" capture="environment" hidden="" multiple="" type="file"/>
@@ -1216,7 +1260,7 @@
 <article class="summary-overview-card">
 <h3>Inspection Outcome</h3>
 <div class="summary-outcome-row">
-<span>Status</span>
+<span>Assessment progress</span>
 <strong class="summary-status-pill" id="summaryStatusBadge">Not started</strong>
 </div>
 <dl class="summary-details-grid">
@@ -1234,6 +1278,7 @@
 <div><dt>Reinspection required</dt><dd id="summaryReinspectionRequired">—</dd></div>
 </dl>
 </article>
+<article class="summary-overview-card qld-review" id="qldDecisionPanel" aria-live="polite" hidden></article>
 <article class="summary-overview-card">
 <h3>Section Completion</h3>
 <div class="summary-completion-list" id="summaryCompletionList"></div>
@@ -1242,7 +1287,7 @@
 <h3>Evidence Summary</h3>
 <div class="summary-stat-grid">
 <div class="summary-stat"><span id="summaryPhotoCount">0</span><small>Photos uploaded</small></div>
-<div class="summary-stat"><span id="summaryFindingsCount">0</span><small>Issues found</small></div>
+<div class="summary-stat"><span id="summaryFindingsCount">0</span><small>Defects found</small></div>
 </div>
 <p class="summary-note" id="summaryEvidenceNote">Photo and issue counts update as the inspection is completed.</p>
 </article>
@@ -1265,7 +1310,7 @@
 </label>
 </section>
 <div class="summary-actions">
-<button class="saved-inspection-btn download" id="summaryDownloadBtn" type="button">Download PDF <span aria-hidden="true">🡇</span></button>
+<button class="saved-inspection-btn download" id="summaryDownloadBtn" type="button">Preview customer guide <span aria-hidden="true">🡇</span></button>
 <button class="saved-inspection-btn open" id="summaryHomeBtn" type="button">Return Home</button>
 </div>
 </div>

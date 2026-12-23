@@ -1,13 +1,16 @@
 {
-  "version": "2026-06-15-qld-rules-v2",
+  "version": "2026-12-23-qld-rules-v3",
   "jurisdiction": "Queensland",
-  "ruleSetName": "Queensland Pool Safety Rule Bank - Draft v2",
-  "status": "draft_for_testing",
+  "ruleSetName": "Queensland Pool Safety Rule Bank v3",
+  "status": "pending_inspector_review",
   "basis": [
     "Queensland Development Code MP 3.4 - Swimming pool barriers",
     "AS 1926.1-2007 as called up/modified by QDC MP 3.4",
     "AS 1926.2-2007 as called up/modified by QDC MP 3.4",
-    "Queensland pool safety inspector guideline effective 10 June 2024"
+    "Queensland pool safety inspector guideline effective 10 June 2024",
+    "Building Regulation 2021 part 5, s 13",
+    "Building Act 1975 chapter 8",
+    "Pool safety inspector code of conduct v2"
   ],
   "rules": [
     {
@@ -21,7 +24,10 @@
       "issueTemplate": "The measured effective barrier height for {item} was {value}mm, which is below the rule-bank threshold of {threshold}mm.",
       "riskTemplate": "A reduced effective barrier height may make it easier for a young child to climb over the barrier and access the pool area.",
       "recommendationTemplate": "Rectify this fence section so the effective barrier height satisfies the applicable pool safety standard before a pool safety certificate is issued.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "source": "AS 1926.1-2007 Amdt 1 cl 2.1, 2.3.2 / QDC MP 3.4 Schedule 1 items 1, 6–7, 12",
+      "unit": "mm",
+      "apertureLimit": 13,
+      "largeApertureHeight": 1800
     },
     {
       "id": "fence-ground-clearance-100",
@@ -34,12 +40,13 @@
       "issueTemplate": "The recorded ground clearance for {item} was {value}mm, which is above the rule-bank threshold of {threshold}mm.",
       "riskTemplate": "Excessive ground clearance may allow a young child to pass under the barrier.",
       "recommendationTemplate": "Reduce the ground clearance or rectify the fence/ground level so the clearance satisfies the applicable pool safety standard.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024",
+      "unit": "mm"
     },
     {
       "id": "fence-aperture-max-100",
       "field": "fenceApertureSize",
-      "type": "number_optional",
+      "type": "number",
       "operator": "<=",
       "threshold": 100,
       "itemType": "Fence",
@@ -47,20 +54,22 @@
       "issueTemplate": "The recorded mesh/perforated aperture size for {item} was {value}mm, which is above the rule-bank threshold of {threshold}mm.",
       "riskTemplate": "Large apertures may compromise the barrier by allowing climbing, footholds or access through the barrier.",
       "recommendationTemplate": "Replace, modify or rectify the mesh/perforated barrier section so the aperture size satisfies the applicable pool safety standard.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "source": "AS 1926.1-2007 Amdt 1 cl 2.3.2 / QDC MP 3.4 Schedule 1 item 12",
+      "unit": "mm"
     },
     {
-      "id": "boundary-height-1800",
+      "id": "boundary-height-1200",
       "field": "boundaryFenceHeight",
-      "type": "number_optional",
+      "type": "number",
       "operator": ">=",
-      "threshold": 1800,
+      "threshold": 1200,
       "itemType": "Boundary Fence",
-      "requirement": "Boundary fence height should be at least 1800mm where the boundary fence forms part of the pool barrier.",
-      "issueTemplate": "The recorded boundary fence height for {item} was {value}mm, which is below the rule-bank threshold of {threshold}mm.",
+      "requirement": "Measure at least 1200 mm on the NCZ side. Below 1800 mm the NCZ must be outside.",
+      "issueTemplate": "Effective height for {item} is {value} mm, below {threshold} mm.",
       "riskTemplate": "A reduced boundary barrier height may allow easier climbing or access from outside the pool area.",
       "recommendationTemplate": "Rectify the boundary fence so its effective height and non-climbable zone satisfy the applicable pool safety standard.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "source": "QDC MP 3.4 Schedule 1 items 1, 6–7",
+      "unit": "mm"
     },
     {
       "id": "gate-gap-under-100",
@@ -73,20 +82,22 @@
       "issueTemplate": "The recorded gap under {item} was {value}mm, which is above the rule-bank threshold of {threshold}mm.",
       "riskTemplate": "Excessive clearance below a gate may allow a young child to pass under the gate into the pool area.",
       "recommendationTemplate": "Adjust, repair or replace the gate and/or finished ground level so the gap below the gate satisfies the applicable pool safety standard.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024",
+      "unit": "mm"
     },
     {
       "id": "gate-latch-height-1500",
       "field": "gateLatchHeight",
-      "type": "number_optional",
+      "type": "number",
       "operator": ">=",
       "threshold": 1500,
       "itemType": "Gate",
-      "requirement": "Latch release height should generally be at least 1500mm unless compliant shielding or another permitted arrangement applies.",
-      "issueTemplate": "The recorded latch height for {item} was {value}mm, which is below the rule-bank threshold of {threshold}mm.",
+      "requirement": "Check the underside of the release at 1500 mm above finished ground and 1400 mm above the highest lower rail, or verify a compliant shielded release.",
+      "issueTemplate": "The {value} mm release on {item} does not meet the {threshold} mm ground height and a compliant alternative has not been demonstrated.",
       "riskTemplate": "A low latch may be reachable by a young child and may allow unsupervised access to the pool area.",
       "recommendationTemplate": "Raise, shield or otherwise rectify the latch release arrangement so it satisfies the applicable pool safety standard.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "source": "AS 1926.1-2007 Amdt 1 cl 2.5.4 / Queensland pool safety inspector guideline 2024 p 26",
+      "unit": "mm"
     },
     {
       "id": "ncz-object-distance-900",
@@ -95,24 +106,26 @@
       "operator": ">=",
       "threshold": 900,
       "itemType": "NCZ Object",
-      "requirement": "Climbable objects should not be within the 900mm non-climbable zone where they create a foothold/handhold risk.",
+      "requirement": "Assess the applicable 900 mm non-climbable zone, taking account of accessibility, holds and documented exceptions.",
       "issueTemplate": "The recorded distance from the barrier for {item} was {value}mm, which is within the rule-bank threshold of {threshold}mm.",
       "riskTemplate": "A climbable object within the non-climbable zone may assist a young child to climb the barrier and access the pool area.",
       "recommendationTemplate": "Remove or permanently relocate the object outside the non-climbable zone, or otherwise rectify the barrier arrangement so it satisfies the applicable pool safety standard.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "source": "QDC MP 3.4 Schedule 1 items 6–12 / Queensland pool safety inspector guideline 2024 p 26",
+      "unit": "mm"
     },
     {
       "id": "water-barrier-depth-300",
       "field": "waterBarrierDepth",
-      "type": "number_optional",
-      "operator": ">=",
+      "type": "number",
+      "operator": ">",
       "threshold": 300,
       "itemType": "Permanent Body of Water",
-      "requirement": "A permanent body of water used as a barrier should have sufficient depth at the relevant pool-area edge.",
-      "issueTemplate": "The recorded water depth for {item} was {value}mm, which is below the rule-bank threshold of {threshold}mm.",
+      "requirement": "The minimum depth must remain greater than 300 mm throughout the required area alongside the pool barrier.",
+      "issueTemplate": "A recorded depth of {value} mm at {item} is not greater than {threshold} mm.",
       "riskTemplate": "Insufficient water depth may mean the water body does not provide an effective barrier to young children.",
       "recommendationTemplate": "Review and rectify the barrier arrangement so the permanent body of water and associated barrier layout satisfy the applicable pool safety standard.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "source": "QDC MP 3.4 Schedule 1 item 17",
+      "unit": "mm"
     },
     {
       "id": "barrier-surrounds-pool",
@@ -148,11 +161,11 @@
         "N/A"
       ],
       "itemType": "Barrier Layout",
-      "requirement": "Direct building access to the pool area must be controlled where it forms part of the pool barrier arrangement.",
+      "requirement": "Confirm a permitted access route. An ordinary house door cannot serve as the barrier for direct access to an outdoor pool.",
       "issueTemplate": "{label} for {item} was recorded as Fail.",
       "riskTemplate": "Uncontrolled building access may allow a young child to enter the pool area without passing through a compliant barrier or gate.",
-      "recommendationTemplate": "Provide or rectify compliant access control to the pool area before a pool safety certificate is issued.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "recommendationTemplate": "Provide a compliant intervening barrier or eliminate direct access. For a permitted indoor pool door, verify operation, latching and all applicable door requirements.",
+      "source": "QDC MP 3.4 P1 and Schedule 1 items 18, 26–30"
     },
     {
       "id": "barrier-neighbour-access-controlled",
@@ -368,11 +381,31 @@
         "N/A"
       ],
       "itemType": "Special Pool Feature",
-      "requirement": "Ladders or access points associated with above-ground/inflatable pools should be secured or controlled.",
+      "requirement": "Secure any ladder within the designated access enclosure.",
       "issueTemplate": "{label} for {item} was recorded as Fail.",
       "riskTemplate": "An unsecured ladder or access point may allow unsupervised entry into the pool.",
-      "recommendationTemplate": "Remove, lock, isolate or otherwise secure the ladder/access point so it does not provide non-compliant access to the pool.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "recommendationTemplate": "Provide a designated access point with a compliant enclosure and gate. Removing or locking the ladder alone is insufficient.",
+      "source": "AS 1926.1-2007 Amdt 1 cl 2.10 / QDC MP 3.4 Schedule 1 item 21"
+    },
+    {
+      "id": "designated-access-enclosure",
+      "field": "designatedAccessCompliant",
+      "type": "select_values",
+      "triggerValues": [
+        "Fail"
+      ],
+      "passValues": [
+        "Pass"
+      ],
+      "naValues": [
+        "N/A"
+      ],
+      "itemType": "Special Pool Feature",
+      "requirement": "When relying on the above-ground pool wall, provide a designated access point enclosed by a compliant barrier and gate, even without a ladder.",
+      "issueTemplate": "{label} for {item} was recorded as Fail.",
+      "riskTemplate": "An unsecured ladder or access point may allow unsupervised entry into the pool.",
+      "recommendationTemplate": "Provide a designated access point with a compliant enclosure and gate. Removing or locking the ladder alone is insufficient.",
+      "source": "AS 1926.1-2007 Amdt 1 cl 2.10 / QDC MP 3.4 Schedule 1 item 21"
     },
     {
       "id": "special-pump-filter-climbable",
@@ -392,26 +425,6 @@
       "issueTemplate": "{label} for {item} was recorded as Fail.",
       "riskTemplate": "Equipment positioned near the pool or barrier may act as a foothold or climbing aid.",
       "recommendationTemplate": "Relocate, shield or otherwise rectify the equipment so it does not create climbable access or compromise the barrier.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
-    },
-    {
-      "id": "special-holding-tank-depth",
-      "field": "holdingTank300mmOrDeeper",
-      "type": "select_values",
-      "triggerValues": [
-        "Yes"
-      ],
-      "passValues": [
-        "No"
-      ],
-      "naValues": [
-        "N/A"
-      ],
-      "itemType": "Special Pool Feature",
-      "requirement": "Water-holding structures capable of holding 300mm or more may require further assessment as a swimming pool or hazard.",
-      "issueTemplate": "{label} for {item} was recorded as Yes.",
-      "riskTemplate": "A water-holding structure 300mm or deeper may create a drowning hazard or may need to be assessed as a regulated pool depending on its use and context.",
-      "recommendationTemplate": "Further assess and, if required, fence, modify, decommission or otherwise rectify the structure so it satisfies Queensland pool safety requirements.",
       "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
     },
     {
@@ -608,11 +621,11 @@
         "N/A"
       ],
       "itemType": "Door / Building Access",
-      "requirement": "Door/building access forming part of the pool barrier should be self-closing where required.",
+      "requirement": "Confirm a permitted access route. An ordinary house door cannot serve as the barrier for direct access to an outdoor pool.",
       "issueTemplate": "{label} for {item} was recorded as Fail.",
       "riskTemplate": "A door that does not self-close may be left open and allow unsupervised access to the pool area.",
-      "recommendationTemplate": "Adjust, repair, replace or otherwise rectify the door/self-closing device so the access point is compliant.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "recommendationTemplate": "Provide a compliant intervening barrier or eliminate direct access. For a permitted indoor pool door, verify operation, latching and all applicable door requirements.",
+      "source": "QDC MP 3.4 P1 and Schedule 1 items 18, 26–30"
     },
     {
       "id": "door-self-latching",
@@ -628,11 +641,11 @@
         "N/A"
       ],
       "itemType": "Door / Building Access",
-      "requirement": "Door/building access forming part of the pool barrier should be self-latching where required.",
+      "requirement": "Confirm a permitted access route. An ordinary house door cannot serve as the barrier for direct access to an outdoor pool.",
       "issueTemplate": "{label} for {item} was recorded as Fail.",
       "riskTemplate": "A door that does not self-latch may allow unsupervised access to the pool area.",
-      "recommendationTemplate": "Adjust, repair, replace or otherwise rectify the latching arrangement so the access point is compliant.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "recommendationTemplate": "Provide a compliant intervening barrier or eliminate direct access. For a permitted indoor pool door, verify operation, latching and all applicable door requirements.",
+      "source": "QDC MP 3.4 P1 and Schedule 1 items 18, 26–30"
     },
     {
       "id": "door-compliant",
@@ -648,11 +661,11 @@
         "N/A"
       ],
       "itemType": "Door / Building Access",
-      "requirement": "Door/building access forming part of the barrier must be compliant.",
+      "requirement": "Confirm a permitted access route. An ordinary house door cannot serve as the barrier for direct access to an outdoor pool.",
       "issueTemplate": "{label} for {item} was recorded as Fail.",
       "riskTemplate": "Non-compliant building access may bypass the pool barrier.",
-      "recommendationTemplate": "Rectify the building access arrangement so it does not provide non-compliant access to the pool area.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "recommendationTemplate": "Provide a compliant intervening barrier or eliminate direct access. For a permitted indoor pool door, verify operation, latching and all applicable door requirements.",
+      "source": "QDC MP 3.4 P1 and Schedule 1 items 18, 26–30"
     },
     {
       "id": "door-fire-exit-safe",
@@ -912,26 +925,6 @@
       "issueTemplate": "{label} for {item} was recorded as Fail.",
       "riskTemplate": "Raised garden beds may reduce effective height or create climbable access.",
       "recommendationTemplate": "Modify, remove or otherwise rectify raised garden beds that compromise the barrier.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
-    },
-    {
-      "id": "ncz-horizontal-surface",
-      "field": "nczHorizontalSurface",
-      "type": "select_values",
-      "triggerValues": [
-        "Fail"
-      ],
-      "passValues": [
-        "Pass"
-      ],
-      "naValues": [
-        "N/A"
-      ],
-      "itemType": "NCZ Object",
-      "requirement": "Substantially horizontal surfaces within the NCZ should not create climbable handholds or footholds.",
-      "issueTemplate": "{label} for {item} was recorded as Fail.",
-      "riskTemplate": "A horizontal surface within the NCZ may assist climbing over the barrier.",
-      "recommendationTemplate": "Remove, shield or modify the horizontal surface so it does not create a climbable feature within the NCZ.",
       "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
     },
     {
@@ -1208,11 +1201,11 @@
         "N/A"
       ],
       "itemType": "Safety / Outcome",
-      "requirement": "CPR sign present should be compliant or not applicable.",
+      "requirement": "Each regulated pool needs a conspicuous, legible, weatherproof resuscitation sign at least 300 × 300 mm with the prescribed emergency and first-aid information.",
       "issueTemplate": "{label} for {item} was recorded as Fail.",
       "riskTemplate": "Without a CPR sign, required emergency information may not be readily available at the pool.",
       "recommendationTemplate": "Install a compliant CPR sign in an appropriate visible location.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "source": "Building Regulation 2021 (Qld) s 13"
     },
     {
       "id": "safety-cprsignvisible",
@@ -1228,11 +1221,11 @@
         "N/A"
       ],
       "itemType": "Safety / Outcome",
-      "requirement": "CPR sign visible should be compliant or not applicable.",
+      "requirement": "Each regulated pool needs a conspicuous, legible, weatherproof resuscitation sign at least 300 × 300 mm with the prescribed emergency and first-aid information.",
       "issueTemplate": "{label} for {item} was recorded as Fail.",
       "riskTemplate": "A CPR sign that is not visible from the pool area may not be usable in an emergency.",
       "recommendationTemplate": "Relocate or install the CPR sign so it is clearly visible from the pool area.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "source": "Building Regulation 2021 (Qld) s 13"
     },
     {
       "id": "safety-cprsignweatherproof",
@@ -1248,11 +1241,11 @@
         "N/A"
       ],
       "itemType": "Safety / Outcome",
-      "requirement": "CPR sign weatherproof should be compliant or not applicable.",
+      "requirement": "Each regulated pool needs a conspicuous, legible, weatherproof resuscitation sign at least 300 × 300 mm with the prescribed emergency and first-aid information.",
       "issueTemplate": "{label} for {item} was recorded as Fail.",
       "riskTemplate": "A damaged or non-weatherproof sign may deteriorate and become unreadable.",
       "recommendationTemplate": "Replace the CPR sign with a durable/weatherproof compliant sign.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "source": "Building Regulation 2021 (Qld) s 13"
     },
     {
       "id": "safety-cprsignminimumsize",
@@ -1268,11 +1261,11 @@
         "N/A"
       ],
       "itemType": "Safety / Outcome",
-      "requirement": "CPR sign minimum size should be compliant or not applicable.",
+      "requirement": "Each regulated pool needs a conspicuous, legible, weatherproof resuscitation sign at least 300 × 300 mm with the prescribed emergency and first-aid information.",
       "issueTemplate": "{label} for {item} was recorded as Fail.",
       "riskTemplate": "An undersized sign may not meet the required display standard.",
       "recommendationTemplate": "Replace the sign with a CPR sign of compliant size and format.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "source": "Building Regulation 2021 (Qld) s 13"
     },
     {
       "id": "safety-cprsigncontentcompliant",
@@ -1288,11 +1281,11 @@
         "N/A"
       ],
       "itemType": "Safety / Outcome",
-      "requirement": "CPR sign content compliant should be compliant or not applicable.",
+      "requirement": "Each regulated pool needs a conspicuous, legible, weatherproof resuscitation sign at least 300 × 300 mm with the prescribed emergency and first-aid information.",
       "issueTemplate": "{label} for {item} was recorded as Fail.",
       "riskTemplate": "Incomplete or incorrect CPR information may reduce emergency response effectiveness.",
       "recommendationTemplate": "Replace the sign with a current compliant CPR sign containing the required information.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "source": "Building Regulation 2021 (Qld) s 13"
     },
     {
       "id": "safety-directbuildingaccesscontrolled",
@@ -1308,11 +1301,11 @@
         "N/A"
       ],
       "itemType": "Safety / Outcome",
-      "requirement": "Direct building access controlled should be compliant or not applicable.",
+      "requirement": "Confirm a permitted access route. An ordinary house door cannot serve as the barrier for direct access to an outdoor pool.",
       "issueTemplate": "{label} for {item} was recorded as Fail.",
       "riskTemplate": "Uncontrolled building access may bypass the pool barrier.",
-      "recommendationTemplate": "Rectify building access so it does not provide non-compliant direct access to the pool area.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "recommendationTemplate": "Provide a compliant intervening barrier or eliminate direct access. For a permitted indoor pool door, verify operation, latching and all applicable door requirements.",
+      "source": "QDC MP 3.4 P1 and Schedule 1 items 18, 26–30"
     },
     {
       "id": "safety-windowopeningrestricted",
@@ -1388,11 +1381,11 @@
         "N/A"
       ],
       "itemType": "Safety / Outcome",
-      "requirement": "Door does not provide non-compliant access should be compliant or not applicable.",
+      "requirement": "Confirm a permitted access route. An ordinary house door cannot serve as the barrier for direct access to an outdoor pool.",
       "issueTemplate": "{label} for {item} was recorded as Fail.",
       "riskTemplate": "A non-compliant door may provide uncontrolled access to the pool area.",
-      "recommendationTemplate": "Rectify, restrict or remove the non-compliant door access arrangement.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "recommendationTemplate": "Provide a compliant intervening barrier or eliminate direct access. For a permitted indoor pool door, verify operation, latching and all applicable door requirements.",
+      "source": "QDC MP 3.4 P1 and Schedule 1 items 18, 26–30"
     },
     {
       "id": "safety-fireexitnotcompromised",
@@ -1575,46 +1568,6 @@
       "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
     },
     {
-      "id": "safety-certificatereadytoissue",
-      "field": "certificateReadyToIssue",
-      "type": "select_values",
-      "triggerValues": [
-        "Fail"
-      ],
-      "passValues": [
-        "Pass"
-      ],
-      "naValues": [
-        "N/A"
-      ],
-      "itemType": "Safety / Outcome",
-      "requirement": "Pool safety certificate ready to issue should be compliant or not applicable.",
-      "issueTemplate": "{label} for {item} was recorded as Fail.",
-      "riskTemplate": "A certificate should not be issued if unresolved compliance items remain.",
-      "recommendationTemplate": "Resolve all outstanding compliance items before issuing a pool safety certificate.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
-    },
-    {
-      "id": "safety-owneradvisedactions",
-      "field": "ownerAdvisedActions",
-      "type": "select_values",
-      "triggerValues": [
-        "Fail"
-      ],
-      "passValues": [
-        "Pass"
-      ],
-      "naValues": [
-        "N/A"
-      ],
-      "itemType": "Safety / Outcome",
-      "requirement": "Owner advised of required actions should be compliant or not applicable.",
-      "issueTemplate": "{label} for {item} was recorded as Fail.",
-      "riskTemplate": "The owner/occupier should be advised of required rectification actions.",
-      "recommendationTemplate": "Provide clear written advice to the owner/occupier about the required actions and reinspection pathway.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
-    },
-    {
       "id": "site-hazards-observed",
       "field": "siteHazardsNoted",
       "type": "select_values",
@@ -1632,7 +1585,8 @@
       "issueTemplate": "Site hazards were recorded for {item}.",
       "riskTemplate": "Site hazards may affect safe inspection, access or use of the pool area.",
       "recommendationTemplate": "Record the hazard details and recommend that the owner/occupier remove, repair or otherwise manage the hazard.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "source": "Inspection follow-up",
+      "category": "advice"
     },
     {
       "id": "temporary-fencing-present-required",
@@ -1659,17 +1613,17 @@
       "field": "buildingWorkAffectingBarrier",
       "type": "select_values",
       "triggerValues": [
-        "Yes"
+        "Fail"
       ],
       "passValues": [
-        "No"
+        "Pass"
       ],
       "naValues": [
         "N/A"
       ],
       "itemType": "Temporary Fencing / Building Work",
       "requirement": "Building work should not compromise the pool barrier.",
-      "issueTemplate": "Building work affecting the barrier was recorded for {item}.",
+      "issueTemplate": "Building work affecting the barrier was marked Fail at {item}.",
       "riskTemplate": "Building work may create gaps, access points or removed sections that compromise the pool barrier.",
       "recommendationTemplate": "Install temporary controls and rectify/reinstate the barrier so access to the pool area remains restricted.",
       "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
@@ -1692,7 +1646,8 @@
       "issueTemplate": "Minor repairs or maintenance were noted for {item}.",
       "riskTemplate": "Minor defects can deteriorate and may compromise barrier performance if not addressed.",
       "recommendationTemplate": "Record the item and arrange repair/maintenance to keep the barrier in good condition.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "source": "Inspection follow-up",
+      "category": "advice"
     },
     {
       "id": "register-update-required",
@@ -1712,7 +1667,8 @@
       "issueTemplate": "A pool register update was recorded as required for {item}.",
       "riskTemplate": "Incorrect register information may cause administrative non-compliance or confusion about pool status.",
       "recommendationTemplate": "Complete any required pool register update or administrative notification after confirming the pool status.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "source": "Inspection follow-up",
+      "category": "administration"
     },
     {
       "id": "observed-electricalissueobserved",
@@ -1732,7 +1688,8 @@
       "issueTemplate": "{label} for {item} was recorded as Yes.",
       "riskTemplate": "Electrical hazards may create serious safety risks beyond the pool barrier assessment.",
       "recommendationTemplate": "Advise the owner/occupier to obtain assessment and rectification by a suitably qualified electrical practitioner.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "source": "Inspection follow-up",
+      "category": "referral"
     },
     {
       "id": "observed-bondingconcernnoted",
@@ -1752,7 +1709,8 @@
       "issueTemplate": "{label} for {item} was recorded as Yes.",
       "riskTemplate": "Conductive components or bonding concerns may create an electrical safety risk.",
       "recommendationTemplate": "Advise the owner/occupier to obtain specialist electrical advice about bonding/conductive components.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "source": "Inspection follow-up",
+      "category": "referral"
     },
     {
       "id": "observed-possibleasbestosobserved",
@@ -1772,7 +1730,8 @@
       "issueTemplate": "{label} for {item} was recorded as Yes.",
       "riskTemplate": "Possible asbestos-containing material may create a health risk if disturbed.",
       "recommendationTemplate": "Advise the owner/occupier to obtain asbestos assessment and management advice from a suitably qualified person.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "source": "Inspection follow-up",
+      "category": "referral"
     },
     {
       "id": "observed-firesafetyissueobserved",
@@ -1792,7 +1751,8 @@
       "issueTemplate": "{label} for {item} was recorded as Yes.",
       "riskTemplate": "Fire safety issues may create risks beyond the pool barrier assessment.",
       "recommendationTemplate": "Advise the owner/occupier to obtain appropriate building/fire safety advice.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "source": "Inspection follow-up",
+      "category": "referral"
     },
     {
       "id": "observed-referralrecommended",
@@ -1812,7 +1772,8 @@
       "issueTemplate": "{label} for {item} was recorded as Yes.",
       "riskTemplate": "A specialist referral indicates the issue may be outside the pool safety inspection scope or requires expert assessment.",
       "recommendationTemplate": "Refer the owner/occupier to an appropriately qualified person or authority and record the referral in the inspection notes.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "source": "Inspection follow-up",
+      "category": "referral"
     },
     {
       "id": "observed-nonconformitynoticerequired",
@@ -1832,7 +1793,8 @@
       "issueTemplate": "{label} for {item} was recorded as Yes.",
       "riskTemplate": "A nonconformity notice indicates unresolved items require rectification before certification.",
       "recommendationTemplate": "Issue the required notice and clearly identify the rectification actions and reinspection requirements.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "source": "Inspection follow-up",
+      "category": "administration"
     },
     {
       "id": "observed-reinspectionrequired",
@@ -1852,7 +1814,8 @@
       "issueTemplate": "{label} for {item} was recorded as Yes.",
       "riskTemplate": "A reinspection is needed to verify rectification before certification.",
       "recommendationTemplate": "Arrange reinspection after the identified items have been rectified.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "source": "Inspection follow-up",
+      "category": "administration"
     },
     {
       "id": "certificate-ready-no",
@@ -1872,7 +1835,8 @@
       "issueTemplate": "Pool safety certificate ready to issue was recorded as No.",
       "riskTemplate": "This indicates the inspection has unresolved compliance or administrative items before certification.",
       "recommendationTemplate": "Complete the required rectification, notices and/or reinspection steps before issuing a pool safety certificate.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "source": "Inspection follow-up",
+      "category": "administration"
     },
     {
       "id": "owner-advised-actions-no",
@@ -1892,7 +1856,8 @@
       "issueTemplate": "Owner advised of required actions was recorded as No.",
       "riskTemplate": "The owner/occupier may not understand the required rectification actions or reinspection pathway.",
       "recommendationTemplate": "Provide clear written advice to the owner/occupier about the required actions and record that advice in the inspection notes.",
-      "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+      "source": "Inspection follow-up",
+      "category": "administration"
     },
     {
       "id": "overall-result-fail",
@@ -1913,6 +1878,362 @@
       "riskTemplate": "A failed overall result indicates unresolved items remain before a pool safety certificate can be issued.",
       "recommendationTemplate": "Address all listed issues and complete any required reinspection before issuing a pool safety certificate.",
       "source": "QDC MP 3.4 / AS 1926.1-2007 / AS 1926.2-2007 / Queensland pool safety inspector guideline 2024"
+    },
+    {
+      "id": "waterBarrierWidth",
+      "field": "waterBarrierWidth",
+      "type": "number",
+      "operator": ">=",
+      "threshold": 1800,
+      "unit": "mm",
+      "itemType": "Permanent Body of Water",
+      "requirement": "Provide a continuous minimum width of 1800 mm along the entire protected pool edge.",
+      "issueTemplate": "{label} for {item} was {value} mm. The required measurement is >= {threshold} mm.",
+      "riskTemplate": "Children may be able to reach the pool.",
+      "recommendationTemplate": "Provide a continuous minimum width of 1800 mm along the entire protected pool edge.",
+      "source": "QDC MP 3.4 Schedule 1 item 17"
+    },
+    {
+      "id": "gateLatchRailHeight",
+      "field": "gateLatchRailHeight",
+      "type": "number",
+      "operator": ">=",
+      "threshold": 1400,
+      "unit": "mm",
+      "itemType": "Gate",
+      "requirement": "Measure at least 1400 mm above the highest lower rail or verify a compliant shielded release.",
+      "issueTemplate": "{label} for {item} was {value} mm. The required measurement is >= {threshold} mm.",
+      "riskTemplate": "Children may be able to reach the pool.",
+      "recommendationTemplate": "Measure at least 1400 mm above the highest lower rail or verify a compliant shielded release.",
+      "source": "AS 1926.1-2007 Amdt 1 cl 2.5.4 / Queensland pool safety inspector guideline 2024 p 26"
+    },
+    {
+      "id": "gateLatchDrop",
+      "field": "gateLatchDrop",
+      "type": "number",
+      "operator": ">=",
+      "threshold": 150,
+      "unit": "mm",
+      "itemType": "Gate",
+      "requirement": "Place the lower release at least 150 mm below the gate top or the applicable hand-hole edge.",
+      "issueTemplate": "{label} for {item} was {value} mm. The required measurement is >= {threshold} mm.",
+      "riskTemplate": "Children may be able to reach the pool.",
+      "recommendationTemplate": "Place the lower release at least 150 mm below the gate top or the applicable hand-hole edge.",
+      "source": "AS 1926.1-2007 Amdt 1 cl 2.5.4.2"
+    },
+    {
+      "id": "gateLatchShieldGap",
+      "field": "gateLatchShieldGap",
+      "type": "number",
+      "operator": "<=",
+      "threshold": 10,
+      "unit": "mm",
+      "itemType": "Gate",
+      "requirement": "Limit shielding openings to 10 mm within the required shield area.",
+      "issueTemplate": "{label} for {item} was {value} mm. The required measurement is <= {threshold} mm.",
+      "riskTemplate": "Children may be able to reach the pool.",
+      "recommendationTemplate": "Limit shielding openings to 10 mm within the required shield area.",
+      "source": "AS 1926.1-2007 Amdt 1 cl 2.5.4.3"
+    },
+    {
+      "id": "fenceMeshRestraints",
+      "field": "fenceMeshRestraints",
+      "type": "select_values",
+      "triggerValues": [
+        "Fail"
+      ],
+      "passValues": [
+        "Pass"
+      ],
+      "naValues": [
+        "N/A"
+      ],
+      "itemType": "Fence",
+      "requirement": "Provide a rail or strainer wire along both the top and bottom of the mesh.",
+      "issueTemplate": "{label} failed at {item}.",
+      "riskTemplate": "This may allow a young child to enter the pool area.",
+      "recommendationTemplate": "Provide a rail or strainer wire along both the top and bottom of the mesh.",
+      "source": "AS 1926.1-2007 Amdt 1 cl 2.3.2"
+    },
+    {
+      "id": "nczHorizontalUnusable",
+      "field": "nczHorizontalUnusable",
+      "type": "select_values",
+      "triggerValues": [
+        "Fail"
+      ],
+      "passValues": [
+        "Pass"
+      ],
+      "naValues": [
+        "N/A"
+      ],
+      "itemType": "NCZ",
+      "requirement": "Remove or shield surfaces that provide a usable handhold or foothold for a young child.",
+      "issueTemplate": "{label} failed at {item}.",
+      "riskTemplate": "This may allow a young child to enter the pool area.",
+      "recommendationTemplate": "Remove or shield surfaces that provide a usable handhold or foothold for a young child.",
+      "source": "Queensland pool safety inspector guideline 2024 p 26, 30"
+    },
+    {
+      "id": "nczEnds",
+      "field": "nczEnds",
+      "type": "select_values",
+      "triggerValues": [
+        "Fail"
+      ],
+      "passValues": [
+        "Pass"
+      ],
+      "naValues": [
+        "N/A"
+      ],
+      "itemType": "NCZ",
+      "requirement": "Maintain the outside NCZ 900 mm beyond ends and intersections, including the additional clear area.",
+      "issueTemplate": "{label} failed at {item}.",
+      "riskTemplate": "This may allow a young child to enter the pool area.",
+      "recommendationTemplate": "Maintain the outside NCZ 900 mm beyond ends and intersections, including the additional clear area.",
+      "source": "QDC MP 3.4 Schedule 1 item 10"
+    },
+    {
+      "id": "nczInsideIntersection",
+      "field": "nczInsideIntersection",
+      "type": "select_values",
+      "triggerValues": [
+        "Fail"
+      ],
+      "passValues": [
+        "Pass"
+      ],
+      "naValues": [
+        "N/A"
+      ],
+      "itemType": "NCZ",
+      "requirement": "Maintain a compliant inside NCZ. Any intersecting pool barrier must have a top width no greater than 50 mm in the zone.",
+      "issueTemplate": "{label} failed at {item}.",
+      "riskTemplate": "This may allow a young child to enter the pool area.",
+      "recommendationTemplate": "Maintain a compliant inside NCZ. Any intersecting pool barrier must have a top width no greater than 50 mm in the zone.",
+      "source": "QDC MP 3.4 Schedule 1 item 11"
+    },
+    {
+      "id": "gateDoubleLeaf",
+      "field": "gateDoubleLeaf",
+      "type": "select_values",
+      "triggerValues": [
+        "Fail"
+      ],
+      "passValues": [
+        "Pass"
+      ],
+      "naValues": [
+        "N/A"
+      ],
+      "itemType": "Gate",
+      "requirement": "Permanently fix one leaf or install a permanent centre fixture with each leaf closing and latching independently. A drop bolt alone is insufficient.",
+      "issueTemplate": "{label} failed at {item}.",
+      "riskTemplate": "This may allow a young child to enter the pool area.",
+      "recommendationTemplate": "Permanently fix one leaf or install a permanent centre fixture with each leaf closing and latching independently. A drop bolt alone is insufficient.",
+      "source": "Queensland pool safety inspector guideline 2024 p 29"
+    },
+    {
+      "id": "gateLatchInside",
+      "field": "gateLatchInside",
+      "type": "select_values",
+      "triggerValues": [
+        "Fail"
+      ],
+      "passValues": [
+        "Pass"
+      ],
+      "naValues": [
+        "N/A"
+      ],
+      "itemType": "Gate",
+      "requirement": "Locate the shielded release off the outside face, with the required access heights.",
+      "issueTemplate": "{label} failed at {item}.",
+      "riskTemplate": "This may allow a young child to enter the pool area.",
+      "recommendationTemplate": "Locate the shielded release off the outside face, with the required access heights.",
+      "source": "AS 1926.1-2007 Amdt 1 cl 2.5.4.2"
+    },
+    {
+      "id": "gateLatchReach",
+      "field": "gateLatchReach",
+      "type": "select_values",
+      "triggerValues": [
+        "Fail"
+      ],
+      "passValues": [
+        "Pass"
+      ],
+      "naValues": [
+        "N/A"
+      ],
+      "itemType": "Gate",
+      "requirement": "Verify permitted reach heights and, where present, the hand-hole height and extended shield.",
+      "issueTemplate": "{label} failed at {item}.",
+      "riskTemplate": "This may allow a young child to enter the pool area.",
+      "recommendationTemplate": "Verify permitted reach heights and, where present, the hand-hole height and extended shield.",
+      "source": "AS 1926.1-2007 Amdt 1 cl 2.5.4.2–3"
+    },
+    {
+      "id": "gateTestArc",
+      "field": "gateTestArc",
+      "type": "select_values",
+      "triggerValues": [
+        "Fail"
+      ],
+      "passValues": [
+        "Pass"
+      ],
+      "naValues": [
+        "N/A"
+      ],
+      "itemType": "Gate",
+      "requirement": "Test closing and latching without assistance from all positions, including resting on the latch.",
+      "issueTemplate": "{label} failed at {item}.",
+      "riskTemplate": "This may allow a young child to enter the pool area.",
+      "recommendationTemplate": "Test closing and latching without assistance from all positions, including resting on the latch.",
+      "source": "AS 1926.1-2007 Amdt 1 cl 2.5.3"
+    },
+    {
+      "id": "waterBarrierProtected",
+      "field": "waterBarrierProtected",
+      "type": "select_values",
+      "triggerValues": [
+        "Fail"
+      ],
+      "passValues": [
+        "Pass"
+      ],
+      "naValues": [
+        "N/A"
+      ],
+      "itemType": "Permanent Body of Water",
+      "requirement": "Prevent access to the pool over or under this water barrier.",
+      "issueTemplate": "{label} failed at {item}.",
+      "riskTemplate": "This may allow a young child to enter the pool area.",
+      "recommendationTemplate": "Prevent access to the pool over or under this water barrier.",
+      "source": "QDC MP 3.4 Schedule 1 item 17"
+    },
+    {
+      "id": "waterBarrierIntersections",
+      "field": "waterBarrierIntersections",
+      "type": "select_values",
+      "triggerValues": [
+        "Fail"
+      ],
+      "passValues": [
+        "Pass"
+      ],
+      "naValues": [
+        "N/A"
+      ],
+      "itemType": "Permanent Body of Water",
+      "requirement": "Provide the required 900 mm overhang or return at intersections, without usable holds.",
+      "issueTemplate": "{label} failed at {item}.",
+      "riskTemplate": "This may allow a young child to enter the pool area.",
+      "recommendationTemplate": "Provide the required 900 mm overhang or return at intersections, without usable holds.",
+      "source": "QDC MP 3.4 Schedule 1 item 17"
+    },
+    {
+      "id": "waterBarrierContinuous",
+      "field": "waterBarrierContinuous",
+      "type": "select_values",
+      "triggerValues": [
+        "Fail"
+      ],
+      "passValues": [
+        "Pass"
+      ],
+      "naValues": [
+        "N/A"
+      ],
+      "itemType": "Permanent Body of Water",
+      "requirement": "Confirm the permanent water barrier meets the required width and depth continuously.",
+      "issueTemplate": "{label} failed at {item}.",
+      "riskTemplate": "This may allow a young child to enter the pool area.",
+      "recommendationTemplate": "Confirm the permanent water barrier meets the required width and depth continuously.",
+      "source": "QDC MP 3.4 Schedule 1 item 17"
+    },
+    {
+      "id": "holdingTankBarrier",
+      "field": "holdingTankBarrier",
+      "type": "select_values",
+      "triggerValues": [
+        "Fail"
+      ],
+      "passValues": [
+        "Pass"
+      ],
+      "naValues": [
+        "N/A"
+      ],
+      "itemType": "Special Pool Feature",
+      "requirement": "Provide a complying barrier protecting the holding tank.",
+      "issueTemplate": "{label} failed at {item}.",
+      "riskTemplate": "This may allow a young child to enter the pool area.",
+      "recommendationTemplate": "Provide a complying barrier protecting the holding tank.",
+      "source": "Queensland pool safety inspector guideline 2024 p 25"
+    },
+    {
+      "id": "holdingTankSide",
+      "field": "holdingTankSide",
+      "type": "select_values",
+      "triggerValues": [
+        "Fail"
+      ],
+      "passValues": [
+        "Pass"
+      ],
+      "naValues": [
+        "N/A"
+      ],
+      "itemType": "Special Pool Feature",
+      "requirement": "Protect the exposed pool side with a compliant barrier or ensure that side meets the barrier requirements.",
+      "issueTemplate": "{label} failed at {item}.",
+      "riskTemplate": "This may allow a young child to enter the pool area.",
+      "recommendationTemplate": "Protect the exposed pool side with a compliant barrier or ensure that side meets the barrier requirements.",
+      "source": "Queensland pool safety inspector guideline 2024 p 25"
+    },
+    {
+      "id": "separatePoolBarrier",
+      "field": "separatePoolBarrier",
+      "type": "select_values",
+      "triggerValues": [
+        "Fail"
+      ],
+      "passValues": [
+        "Pass"
+      ],
+      "naValues": [
+        "N/A"
+      ],
+      "itemType": "Special Pool Feature",
+      "requirement": "Verify the separate complying pool barrier and controlled access.",
+      "issueTemplate": "{label} failed at {item}.",
+      "riskTemplate": "This may allow a young child to enter the pool area.",
+      "recommendationTemplate": "Verify the separate complying pool barrier and controlled access.",
+      "source": "QDC MP 3.4 Schedule 1 item 21 / AS 1926.1-2007 Amdt 1 cl 2.10"
+    },
+    {
+      "id": "temporaryApprovalValid",
+      "field": "temporaryApprovalValid",
+      "type": "select_values",
+      "triggerValues": [
+        "Fail"
+      ],
+      "passValues": [
+        "Pass"
+      ],
+      "naValues": [
+        "N/A"
+      ],
+      "itemType": "Temporary fence",
+      "requirement": "Verify the applicable temporary fencing period, any required authorisations and notices. Restore a compliant permanent barrier when required.",
+      "issueTemplate": "{label} failed at {item}.",
+      "riskTemplate": "This may allow a young child to enter the pool area.",
+      "recommendationTemplate": "Verify the applicable temporary fencing period, any required authorisations and notices. Restore a compliant permanent barrier when required.",
+      "source": "QDC MP 3.4 Schedule 1 items 3–4 / Queensland pool safety inspector guideline 2024 p 33"
     },
     {
       "id": "select-fail-template",

@@ -3263,3 +3263,18 @@ body.profile-required .settings-card {
     grid-template-columns: 1fr;
   }
 }
+
+/* Inspection scope, decision review and statutory diary */
+#qldOtherPools[hidden], #dangerAction[hidden], #qldDecisionPanel[hidden],
+.streamline-additional-components[hidden], .streamline-additional-body .barrier-check-group[hidden] { display: none !important; }
+.qld-followup, .qld-alert { margin-block: 1rem; border: 1px solid #b3cbd5; border-radius: 14px; padding: 14px; background: #f7fbfd; }
+.qld-followup summary { font-weight: 750; cursor: pointer; color: #123e53; }
+.qld-followup .form-grid { margin-block: 14px; }
+.qld-alert, .qld-review.qld-blocked { background: #fff5eb; border-left: 4px solid #b34420; color: #762b14; }
+.qld-review { grid-column: 1 / -1; }
+.qld-review li, #qldDiary li { margin-block: .45rem; line-height: 1.4; overflow-wrap: anywhere; }
+.qld-review ul, #qldDiary ul { padding-left: 1.25rem; margin: .6rem 0; }
+#otherPoolSections .fence-card { height: auto; margin: 12px 0; }
+.qld-task { margin: 8px 0 0; font-size: .86rem; color: #704108; overflow-wrap: anywhere; }
+.finding-followup { border-color: #c9ad73; }
+.finding-followup .finding-number { background: #916513; }

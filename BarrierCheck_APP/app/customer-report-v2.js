@@ -3,7 +3,7 @@
 (function () {
   "use strict";
 
-  var REPORT_VERSION = "20261005.6";
+  var REPORT_VERSION = "20261223.1";
   var priorCloseDownloadMode = window.closeDownloadMode;
   var CLIENT_REPORT_HIDDEN_FINDING_IDS = [
     "overall-result-fail",
@@ -46,7 +46,7 @@
       location: finding.item || finding.field || "the inspected area",
       item: finding.item || "the inspected item",
       field: finding.field || "item",
-      value: finding.value || "",
+      value: finding.value == null ? "" : finding.value,
       requirement: finding.requirement || ""
     };
     return clean(template).replace(/\{(location|item|field|value|requirement)\}/g, function (_, key) {
@@ -84,27 +84,39 @@
     return fallback || "Inspection evidence";
   }
 
-  function buildPhotoRegistry() {
+  // Old uploads could be stamped for job A but saved under B. Keep the
+  // original record available to the inspector, never embed it in B's guide.
+  window.qldPhotoConflict = function (photo, data, expectedRecordId) {
+    if (!photo || !data) return false;
+    if (photo.recordId && photo.recordId !== expectedRecordId) return true;
+    var path = /^users\/([^/]+)\/inspections\/([^/]+)\//.exec(photo.path || "");
+    if (path && (path[2] !== data.id || (window.firebaseUser && path[1] !== window.firebaseUser.uid))) return true;
+    var stamp = String(photo.stampText || "").split(" | ");
+    var number = clean((data.fields || {}).inspectionNumber || data.inspectionNumber);
+    return stamp.length >= 3 && !!number && !!clean(stamp[1]) &&
+      clean(stamp[1]) !== number && clean(stamp[1]) !== data.id;
+  };
+
+  function buildPhotoRegistry(data) {
     var photos = [];
     var counts = {};
-    var physicalCards = Array.prototype.slice.call(document.querySelectorAll(".fence-card"));
+    var scopeOf = window.createFindingScopes();
     Array.prototype.slice.call(document.querySelectorAll(".photo-widget")).forEach(function (widget) {
       var area = clean(widget.getAttribute("data-photo-area"));
       if (!area) return;
       var prefix = photoPrefix(area);
-      var physicalCard = widget.closest(".fence-card");
-      var physicalCardIndex = physicalCard ? physicalCards.indexOf(physicalCard) : -1;
-      var structureKey = physicalCardIndex >= 0 ? "structure-card:" + physicalCardIndex : "";
-      var context = physicalCard || widget.closest(".barrier-check-group, .climbability-card, .climbability-section-group, .gate-card, .gate-section-group, .section-card") || widget.parentElement;
-      var caption = contextualTitle(context, area);
+      var scope = scopeOf(widget);
+      var structureKey = scope.key;
+      var caption = scope.title || contextualTitle(scope.node, area);
       Array.prototype.slice.call(widget.querySelectorAll(".photo-box")).forEach(function (box) {
         var img = box.querySelector("img");
         var fullSrc = "";
         if (box.dataset && box.dataset.photo) {
           try {
             var record = JSON.parse(box.dataset.photo);
+            if (window.qldPhotoConflict(record, data, scope.node && scope.node.dataset.recordId)) return;
             fullSrc = clean(record && (record.url || record.src));
-          } catch (error) {}
+          } catch (error) { return; }
         }
         if (!fullSrc && img && img.src) fullSrc = img.src;
         if (!fullSrc) return;
@@ -117,41 +129,36 @@
   }
 
   function findingEvidence(finding, photos) {
-    var structureKey = clean(finding && finding.reportGroupKey);
-    if (structureKey) {
-      var structural = photos.filter(function (photo) {
-        return clean(photo.structureKey) === structureKey;
-      });
-      if (structural.length) return structural;
-    }
-
-    var areas = Array.isArray(finding && finding.evidenceAreas)
-      ? finding.evidenceAreas.map(clean).filter(function (area) { return !!area; })
-      : [];
-
-    var text = [finding && finding.item, finding && finding.field, finding && finding.id].map(clean).join(" ");
-    var match;
-    if (!areas.length) {
-      match = /fence(?: section)?\s*(\d+)/i.exec(text); if (match) areas.push("fence-" + match[1]);
-      match = /(?:ncz|climbability)(?: section| check| \/ climbable object)?\s*(\d+)/i.exec(text); if (match) areas.push("climbability-" + match[1]);
-      match = /gate\s*(\d+)/i.exec(text); if (match) areas.push("gate-" + match[1]);
-    }
-
-    var direct = photos.filter(function (photo) { return areas.indexOf(photo.area) !== -1; });
-    if (direct.length) return direct;
-
-    var item = clean(finding && finding.item).toLowerCase();
-    if (!item || item === "inspection item") return [];
+    var areas = finding.evidenceAreas || [];
+    // Never guess from a caption, display name or an old photo number.
     return photos.filter(function (photo) {
-      var caption = clean(photo.caption).toLowerCase();
-      return caption && (caption === item || caption.indexOf(item) !== -1 || item.indexOf(caption) !== -1);
+      return finding.reportGroupKey && photo.structureKey === finding.reportGroupKey &&
+        areas.indexOf(photo.area) !== -1;
     });
   }
 
   function filterClientFindings(findings) {
     return (findings || []).filter(function (finding) {
-      return CLIENT_REPORT_HIDDEN_FINDING_IDS.indexOf(finding && finding.id) === -1;
+      return finding.status !== "followup" && CLIENT_REPORT_HIDDEN_FINDING_IDS.indexOf(finding.id) === -1;
     });
+  }
+
+  function renderFollowUps(findings, photos) {
+    var items = findings.filter(function (finding) {
+      return finding.status === "followup" && finding.category !== "administration";
+    });
+    if (!items.length) return "";
+    return '<section class="bc2-section bc2-advice"><h2>Safety advice and referrals</h2>' +
+      '<p>These observations may require action or specialist advice. They are separate from the failed checks.</p>' +
+      items.map(function (item) {
+        var type = item.category === "referral" ? "Referral" : "Follow-up";
+        return '<div class="bc2-block"><b>' + esc(type + " · " + item.item) + '</b>' +
+          '<p>' + esc(item.field + " — " + item.value) + '</p>' +
+          (item.risk ? '<p>' + esc(item.risk) + '</p>' : '') +
+          (item.recommendation ? '<p>' + esc(item.recommendation) + '</p>' : '') +
+          (item.inspectorNotes ? '<p>' + esc(item.inspectorNotes) + '</p>' : '') +
+          renderInlineEvidence(findingEvidence(item, photos)) + '</div>';
+      }).join("") + '</section>';
   }
 
   function sourcesText(rule, finding) {
@@ -169,7 +176,7 @@
   }
 
   function uniqueStrings(items) {
-    var seen = {};
+    var seen = Object.create(null);
     return (items || []).map(clean).filter(function (item) {
       if (!item || seen[item]) return false;
       seen[item] = true;
@@ -178,21 +185,7 @@
   }
 
   function reportLogicBank() {
-    return window.BARRIER_CHECK_REPORT_LOGIC || { scenarios: [], duplicateRules: {} };
-  }
-
-  function suppressDuplicateClientFindings(findings) {
-    var bank = reportLogicBank();
-    var duplicates = bank.duplicateRules || {};
-    var present = {};
-    (findings || []).forEach(function (finding) {
-      if (finding && finding.id) present[finding.id] = true;
-    });
-
-    return (findings || []).filter(function (finding) {
-      var detailedIds = duplicates[finding && finding.id] || [];
-      return !detailedIds.some(function (id) { return !!present[id]; });
-    });
+    return window.BARRIER_CHECK_REPORT_LOGIC || { scenarios: [] };
   }
 
   function hasAll(ids, required) {
@@ -261,15 +254,13 @@
   }
 
   function groupClientFindings(findings) {
-    var filtered = suppressDuplicateClientFindings(findings);
     var buckets = [];
-    var bucketMap = {};
+    var bucketMap = Object.create(null);
 
-    filtered.forEach(function (finding, index) {
-      finding.__reportIndex = index;
+    (findings || []).forEach(function (original, index) {
+      var finding = Object.assign({ __reportIndex: index }, original);
       var key = clean(finding && finding.reportGroupKey);
-      if (!key) key = "item:" + clean(finding && finding.item).toLowerCase();
-      if (!key || key === "item:") key = "single-scope:" + index;
+      if (!key) key = "single-scope:" + index;
 
       if (!bucketMap[key]) {
         bucketMap[key] = { key: key, findings: [] };
@@ -284,13 +275,20 @@
     });
     groups.sort(function (a, b) { return a.order - b.order; });
 
-    filtered.forEach(function (finding) {
-      try { delete finding.__reportIndex; } catch (error) {}
-    });
     return groups;
   }
 
   function ruleDetails(finding) {
+    if (finding.fieldName === "barrierDoorRoute") {
+      return {
+        finding: finding,
+        problem: "A building door gives direct access to the outdoor pool area.",
+        why: "A child may reach the pool directly from the building.",
+        requirement: "An ordinary outdoor pool requires separation from direct building door access.",
+        options: ["Provide a compliant intervening barrier or remove direct access. A self-closing latch alone cannot resolve this access route."],
+        source: "QDC MP 3.4 P1(e) and Schedule 1 item 18"
+      };
+    }
     var lib = library();
     var rule = lib.rules && lib.rules[finding.id] ? lib.rules[finding.id] : null;
     return {
@@ -331,6 +329,17 @@
     return clean(String(value || "").replace(/\{item\}/g, item || "this inspection area"));
   }
 
+  function checkText(detail) {
+    var finding = detail.finding;
+    var unit = finding.unit ? " " + finding.unit : "";
+    var value = clean(finding.value) + unit;
+    var labels = { "<=": "maximum", ">=": "minimum", ">": "more than", "<": "less than", "===": "exactly" };
+    if (finding.threshold !== "" && finding.threshold != null && labels[finding.operator]) {
+      value += " (" + labels[finding.operator] + " " + finding.threshold + unit + ")";
+    }
+    return clean(finding.field).replace(/ *\(mm\)$/i, "") + " — " + value;
+  }
+
   function renderFindingGroup(group, index, photos) {
     var details = (group.findings || []).map(ruleDetails);
     if (!details.length) return "";
@@ -339,29 +348,18 @@
     var firstFinding = primary.finding;
     var item = clean(firstFinding.item || firstFinding.field || "Inspection issue");
     var scenario = group.scenario || null;
-    var isGrouped = details.length > 1;
-    var title = scenario ? scenarioText(scenario.title, item) : (isGrouped ? item : (primary.rule && primary.rule.customerTitle ? primary.rule.customerTitle : item));
-    var subTitle = !scenario && !isGrouped && clean(firstFinding.item) && clean(firstFinding.item) !== clean(title) ? clean(firstFinding.item) : "";
+    var title = scenario ? scenarioText(scenario.title, item) : (primary.rule && primary.rule.customerTitle || item);
+    var subTitle = clean(firstFinding.item) && clean(firstFinding.item) !== clean(title) ? clean(firstFinding.item) : "";
     var evidence = groupEvidence(group, photos);
 
-    var problemHtml = "";
-    if (scenario) {
-      problemHtml = '<p>' + esc(scenarioText(scenario.problem, item)) + '</p>' +
-        '<p class="bc2-related-label">Recorded failed checks:</p>' +
-        listHtml(uniqueStrings(details.map(function (detail) { return detail.finding.field; })));
-    } else if (isGrouped) {
-      problemHtml = '<p>Several related checks for ' + esc(item) + ' were recorded as non-compliant:</p>' +
-        listHtml(uniqueStrings(details.map(function (detail) { return detail.finding.field; })));
-    } else {
-      problemHtml = '<p>' + esc(primary.problem) + '</p>';
-    }
+    var problemHtml = '<p>' + esc(scenario ? scenarioText(scenario.problem, item) : primary.problem) + '</p>' +
+      '<p class="bc2-related-label">Recorded checks</p>' + listHtml(details.map(checkText));
 
     var whyItems = scenario
       ? [scenarioText(scenario.why, item)]
       : uniqueStrings(details.map(function (detail) { return detail.why; }));
-    var requirementItems = scenario
-      ? [scenarioText(scenario.requirement, item)]
-      : uniqueStrings(details.map(function (detail) { return detail.requirement; }));
+    var requirementItems = uniqueStrings(details.map(function (detail) { return detail.requirement; }));
+    if (scenario && !requirementItems.length) requirementItems.push(scenarioText(scenario.requirement, item));
     var sourceItems = uniqueStrings(details.map(function (detail) { return detail.source; }));
     var options = scenario && scenario.rectificationOptions
       ? uniqueStrings(scenario.rectificationOptions.map(function (option) { return scenarioText(option, item); }))
@@ -370,7 +368,6 @@
     var notes = uniqueStrings(details.map(function (detail) { return detail.finding.inspectorNotes; }));
 
     return '<article class="bc2-finding" data-report-group="' + esc(group.key) + '"' + (scenario ? ' data-report-scenario="' + esc(scenario.id) + '"' : '') + '>' +
-      '<button class="bc2-finding-remove" type="button" aria-label="Remove this item from report" title="Remove from report">×</button>' +
       '<div class="bc2-finding-head"><span>F' + String(index + 1).padStart(2, "0") + '</span><div><strong>' + esc(title) + '</strong>' + (subTitle ? '<small>' + esc(subTitle) + '</small>' : '') + '</div></div>' +
       '<div class="bc2-block"><b>What needs attention</b>' + problemHtml + '</div>' +
       '<div class="bc2-block"><b>Why this matters</b>' + (whyItems.length === 1 ? '<p>' + esc(whyItems[0]) + '</p>' : listHtml(whyItems)) + '</div>' +
@@ -388,30 +385,44 @@
       return renderFindingGroup(group, index, photos);
     }).join("");
     return '<section class="bc2-section bc2-findings-section"><h2>Items requiring attention</h2>' +
-      '<p class="bc2-intro">Where recorded failures describe the same underlying condition, BarrierCheck combines them into one client-facing issue. Independent defects remain separate. You can edit, remove or add report-only items before printing.</p>' +
-      '<p class="bc2-findings-empty"' + (groups.length ? ' hidden' : '') + '>No generated items are currently shown. Use the button below if you need to add a client-facing item manually.</p>' +
+      '<p class="bc2-intro">Related checks appear together for the same component. Each measurement is shown with its applicable limit where available.</p>' +
+      '<p class="bc2-findings-empty"' + (groups.length ? ' hidden' : '') + '>No failed checks recorded.</p>' +
       '<div class="bc2-findings-list">' + items + '</div>' +
-      '<div class="bc2-add-finding-row"><button class="bc2-add-finding" type="button">+ Add item requiring attention</button></div>' +
+      '<div class="bc2-add-finding-row"><button class="bc2-add-finding" type="button">+ Add draft item</button></div>' +
     '</section>';
   }
 
-  function reportHeader(findings) {
+  function reportOutcome(data, groups, manual) {
+    var requested = data && data.fields && data.fields.overallInspectionResult;
+    var decision = typeof window.qldDecision === "function" && data ? window.qldDecision(data) : null;
+    if (manual || !decision || !decision.canFinalize || !Array.isArray(decision.gaps) || decision.gaps.length) return "Draft";
+    if (requested === "Pass" && decision.canPass && Array.isArray(decision.failures) && !decision.failures.length && !groups.length) return "Pass";
+    if (requested === "Fail" && groups.length) return "Fail";
+    return "Draft";
+  }
+
+  function reportHeader(findings, outcome) {
     var company = clean((document.getElementById("reportCompanyName") || {}).textContent) || "BarrierCheck Inspection Report";
     var businessMeta = clean((document.getElementById("reportBusinessMeta") || {}).textContent);
     var address = valueOf("propertyAddress") || "—";
     var number = valueOf("inspectionNumber") || "—";
     var date = displayDate(valueOf("inspectionDate"));
     var owner = valueOf("ownerName") || valueOf("clientName") || "—";
-    var result = valueOf("overallInspectionResult") || valueOf("certificateReadyToIssue") || (findings.length ? "Non-compliant items identified" : "No non-compliance findings generated");
-    var resultClass = findings.length ? "fail" : (/fail|non|not ready|no/i.test(result) ? "fail" : "pass");
+    var ref = valueOf("officialRecordRef");
+    var issued = valueOf("officialRecordDate");
+    var result = outcome === "Pass" && !findings.length ? "Pass" : outcome === "Fail" ? "Fail" : "Draft";
+    var resultClass = result.toLowerCase();
 
     return '<header class="bc2-header">' +
-      '<div class="bc2-brand"><div><div class="bc2-kicker">Pool Safety Inspection Findings & Rectification Guide</div><h1>' + esc(company) + '</h1>' + (businessMeta ? '<p>' + esc(businessMeta) + '</p>' : '') + '</div><span class="bc2-version">' + esc(REPORT_VERSION) + '</span></div>' +
+      '<div class="bc2-brand"><div><div class="bc2-kicker">Pool Safety Inspection Findings & Rectification Guide</div><h1>' + esc(company) + '</h1>' + (businessMeta ? '<p>' + esc(businessMeta) + '</p>' : '') + '</div><span class="bc2-version">Guide ' + esc(REPORT_VERSION) + '<br>Rules ' + esc(window.QLD_RULE_VERSION || "unavailable") + '</span></div>' +
       '<table class="bc2-meta"><tbody>' +
         '<tr><th>Property</th><td colspan="3">' + esc(address) + '</td></tr>' +
         '<tr><th>Inspection No.</th><td>' + esc(number) + '</td><th>Date</th><td>' + esc(date) + '</td></tr>' +
-        '<tr><th>Client / Owner</th><td>' + esc(owner) + '</td><th>Outcome</th><td><span class="bc2-status bc2-' + resultClass + '">' + esc(result) + '</span></td></tr>' +
+        '<tr><th>Client / Owner</th><td>' + esc(owner) + '</td><th>Outcome</th><td class="bc2-outcome"><span class="bc2-status bc2-' + resultClass + '">' + esc(result) + '</span></td></tr>' +
+        (ref ? '<tr><th>Official record</th><td colspan="3">' + esc(ref) + (issued ? ' · Issued ' + esc(displayDate(issued)) : '') + '</td></tr>' : '') +
       '</tbody></table>' +
+      '<p class="bc2-notice">This guide is for information only. Your inspector issues any pool safety certificate (Form 23) or nonconformity notice (such as Form 26) separately. Refer to those documents for formal decisions, deadlines and review rights.</p>' +
+      '<p class="bc2-draft-info">Draft only. Review any outstanding checks and record additional defects in the inspection. Use the app’s Print / Save PDF button to archive and print a final guide.</p>' +
       '<div class="bc2-summary"' + (findings.length ? '' : ' hidden') + '><strong>' + findings.length + '</strong><span>item' + (findings.length === 1 ? '' : 's') + ' requiring attention</span></div>' +
     '</header>';
   }
@@ -424,7 +435,7 @@
   }
 
   function nextSteps(findings) {
-    return '<section class="bc2-next"' + ((findings || []).length ? '' : ' hidden') + '><h2>What happens next?</h2><ol><li>Arrange rectification of the items listed above.</li><li>Ensure the completed work does not create another barrier or non-climbable-zone issue.</li><li>Contact your pool safety inspector when the work is complete so the rectified items can be reassessed.</li></ol></section>';
+    return '<section class="bc2-next"' + ((findings || []).length ? '' : ' hidden') + '><h2>What happens next?</h2><ol><li>Refer to any nonconformity notice for the required work and time limits. Arrange rectification of the failed checks.</li><li>Ensure the completed work does not create another barrier or non-climbable-zone issue.</li><li>Contact your inspector promptly to arrange reassessment within the applicable period.</li></ol></section>';
   }
 
   function sourceNote() {
@@ -436,10 +447,11 @@
     var style = document.createElement("style");
     style.id = "customerReportV2Styles";
     style.textContent = [
-      "#customerReportV2Root{display:none}",
+      "#customerReportV2Root{display:none}#customerReportV2Root[data-archived]{display:block}",
       "body.customer-report-v2{background:#fff!important}",
       "body.customer-report-v2>.app-shell{display:none!important}",
       "body.customer-report-v2 #customerReportV2Root{display:block;max-width:210mm;margin:0 auto;padding:10mm;background:#fff;color:#173044;font:9.2pt/1.4 Arial,sans-serif}",
+      "#customerReportV2Root [hidden]{display:none!important}.bc2-draft,.bc2-draft-info{background:#fff2d9;color:#7c4700}.bc2-draft-info{display:none;padding:3mm;font-weight:bold}#customerReportV2Root[data-outcome=Draft] .bc2-draft-info{display:block}.bc2-notice{font-size:8.5pt}.bc2-advice{border-left:3px solid #a36608;padding-left:3mm}.bc2-advice .bc2-block{break-inside:avoid}",
       ".bc2-header{border-bottom:2px solid #0d82d8;padding-bottom:4mm;margin-bottom:4mm}",
       ".bc2-brand{display:flex;justify-content:space-between;gap:4mm}.bc2-brand h1{margin:1mm 0 0;color:#03286a;font-size:18pt}.bc2-brand p{margin:1.5mm 0 0;color:#5e6d77;font-size:8pt}.bc2-kicker{font-size:7.4pt;text-transform:uppercase;letter-spacing:.08em;font-weight:800;color:#0d82d8}.bc2-version{font-size:7pt;color:#8a969d}",
       ".bc2-meta{width:100%;border-collapse:collapse;margin-top:3mm}.bc2-meta th,.bc2-meta td{border:1px solid #dce5ea;padding:1.6mm 2mm;vertical-align:top}.bc2-meta th{width:23%;background:#f3f7f9;text-align:left;color:#345164}",
@@ -450,12 +462,24 @@
       ".bc2-block{padding:2mm 2.7mm;border-bottom:1px solid #edf0f2}.bc2-block:last-child{border-bottom:0}.bc2-block>b{display:block;color:#29495d;font-size:7.8pt;margin-bottom:.7mm}.bc2-block p{margin:0}.bc2-block ul{margin:1mm 0 0 4mm;padding-left:4mm}.bc2-block li{margin:.6mm 0}.bc2-source{margin-top:1.2mm!important;color:#536773;font-size:7.7pt}.bc2-options{background:#f7fbfd}.bc2-items{background:#fbfcfd}.bc2-small{margin-top:1mm!important;color:#687780;font-size:7.2pt;font-style:italic}.bc2-evidence{background:#f8fafb}",
       ".bc2-guidance,.bc2-next,.bc2-source-note,.bc2-compliant{padding:2.5mm 3mm;border:1px solid #d8e4ea;background:#f8fbfc;break-inside:avoid}.bc2-guidance p,.bc2-next p,.bc2-source-note p,.bc2-compliant p{margin:1mm 0 0}.bc2-next ol{margin:1mm 0 0 5mm;padding-left:4mm}.bc2-next li{margin:.7mm 0}.bc2-source-note{font-size:7.4pt;color:#536570;margin:4mm 0}",
       ".bc2-inline-photo-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3mm;margin-top:1.5mm}.bc2-inline-photo-grid figure{margin:0;border:1px solid #d7e2e7;border-radius:2mm;padding:1.5mm;background:#fff;break-inside:avoid;position:relative}.bc2-inline-photo-grid img{width:100%;height:58mm;object-fit:contain;background:#f5f7f8}.bc2-inline-photo-grid figcaption{margin-top:1mm;font-size:7.2pt;color:#52636d}.bc2-photo-exclude{margin-top:1.5mm;border:1px solid #c9dbe3;background:#fff;color:#36596b;border-radius:5px;padding:1.2mm 2mm;font-size:7pt;cursor:pointer}",
-      ".bc2-related-label{margin-top:1.5mm!important;font-weight:700;color:#3d5664}.bc2-editable[contenteditable=true]{outline:1px dashed transparent;border-radius:2px;transition:outline-color .15s,background .15s}.bc2-editable[contenteditable=true]:hover{outline-color:#80b9d4;background:#f4fbff}.bc2-editable[contenteditable=true]:focus{outline:2px solid #0d82d8;background:#fff;box-shadow:0 0 0 2px rgba(13,130,216,.08)}",
+      ".bc2-related-label{margin-top:1.5mm!important;font-weight:700;color:#3d5664}.bc2-editable[contenteditable]{outline:1px dashed transparent;border-radius:2px;transition:outline-color .15s,background .15s}.bc2-editable[contenteditable]:hover{outline-color:#80b9d4;background:#f4fbff}.bc2-editable[contenteditable]:focus{outline:2px solid #0d82d8;background:#fff;box-shadow:0 0 0 2px rgba(13,130,216,.08)}",
       "#bc2EditorBar{position:fixed;z-index:1000002;left:50%;top:10px;transform:translateX(-50%);display:flex;align-items:center;gap:8px;max-width:calc(100vw - 20px);padding:8px 10px;background:#0b3553;color:#fff;border-radius:12px;box-shadow:0 6px 22px rgba(0,0,0,.22);font:13px/1.25 Arial,sans-serif}#bc2EditorBar .bc2-editor-note{font-weight:700;margin-right:6px;white-space:nowrap}#bc2EditorBar button{border:0;border-radius:8px;padding:8px 11px;font-weight:700;cursor:pointer}#bc2EditorBar .bc2-print{background:#fff;color:#073158}#bc2EditorBar .bc2-reset{background:#dcedf6;color:#073158}#bc2EditorBar .bc2-close{background:#ffe7e5;color:#8b201b}",
       "@media screen{body.customer-report-v2 #customerReportV2Root{box-shadow:0 0 30px rgba(0,0,0,.12);margin-top:64px;margin-bottom:70px}.download-close-btn{display:none!important}}",
-      "@media print{@page{size:A4;margin:8mm 9mm}body.customer-report-v2 #customerReportV2Root{display:block!important;max-width:none!important;margin:0!important;padding:0!important}body.customer-report-v2>.app-shell,body.customer-report-v2 .download-close-btn,#bc2EditorBar,.bc2-photo-exclude,.bc2-finding-remove,.bc2-add-finding-row{display:none!important}.bc2-editable[contenteditable=true]{outline:0!important;background:transparent!important;box-shadow:none!important}.bc2-finding{break-inside:auto}.bc2-finding-head,.bc2-block{break-inside:avoid}.bc2-inline-photo-grid img{height:56mm}}"
+      "@media screen and (max-width:760px){#bc2EditorBar{width:calc(100% - 20px);justify-content:center;gap:4px;top:4px;padding:5px}#bc2EditorBar .bc2-editor-note{display:none}#bc2EditorBar button{font-size:12px;padding:6px}body.customer-report-v2 #customerReportV2Root{padding:4mm;overflow-wrap:anywhere;margin-top:76px}}",
+      "@media print{#customerReportV2Root:not([data-archived]) .bc2-status{display:none!important}#customerReportV2Root:not([data-archived]) .bc2-draft-info{display:block!important}#customerReportV2Root:not([data-archived]) .bc2-outcome::before{content:'Draft';font-weight:bold}}",
+      "@media print{@page{size:A4;margin:8mm 9mm}body.customer-report-v2 #customerReportV2Root{display:block!important;max-width:none!important;margin:0!important;padding:0!important}body.customer-report-v2>.app-shell,body.customer-report-v2 .download-close-btn,#bc2EditorBar,.bc2-photo-exclude,.bc2-finding-remove,.bc2-add-finding-row{display:none!important}.bc2-editable[contenteditable]{outline:0!important;background:transparent!important;box-shadow:none!important}.bc2-finding{break-inside:auto}.bc2-finding-head,.bc2-block{break-inside:avoid}.bc2-inline-photo-grid img{height:56mm}}"
     ].join("\n");
     document.head.appendChild(style);
+  }
+
+  // Ignore save timestamps and archive metadata when checking whether the
+  // current form still matches the preview. Include all dynamic components.
+  function inspectionState(data) {
+    var values = [data.id, data.ruleVersion, data.inspectorSnapshot, data.fields, data.photos, data.findings];
+    Object.keys(data).sort().forEach(function (key) {
+      if (/Sections$/.test(key)) values.push([key, data[key]]);
+    });
+    return JSON.stringify(values);
   }
 
   function buildReport() {
@@ -466,16 +490,20 @@
     if (old) old.remove();
     if (typeof window.refreshSummary === "function") window.refreshSummary(true);
 
-    var allFindings = typeof window.collectFindings === "function" ? window.collectFindings() : [];
+    var data = window.gatherInspectionData();
+    var allFindings = data.findings;
     var findings = filterClientFindings(allFindings);
     var groups = groupClientFindings(findings);
-    var photos = buildPhotoRegistry();
+    var photos = buildPhotoRegistry(data);
     var findingsHtml = renderFindings(groups, photos);
 
     var root = document.createElement("main");
     root.id = "customerReportV2Root";
     root.setAttribute("aria-label", "Customer inspection findings and rectification guide");
-    root.innerHTML = reportHeader(groups) + findingsHtml + guidanceNote() + nextSteps(groups) + sourceNote();
+    root.previewState = inspectionState(data);
+    var outcome = reportOutcome(data, groups, false);
+    root.dataset.outcome = outcome;
+    root.innerHTML = reportHeader(groups, outcome) + findingsHtml + renderFollowUps(allFindings, photos) + guidanceNote() + nextSteps(groups) + sourceNote();
     document.body.appendChild(root);
     return root;
   }
@@ -501,30 +529,37 @@
   }
 
   function makeReportTextEditable(scope) {
-    if (!scope) return;
-    var selectors = [
-      ".bc2-kicker",
-      ".bc2-brand h1",
-      ".bc2-brand p",
-      ".bc2-meta td",
-      ".bc2-section>h2",
-      ".bc2-intro",
-      ".bc2-finding-head strong",
-      ".bc2-finding-head small",
-      ".bc2-block p:not(.bc2-source)",
-      ".bc2-block li",
-      ".bc2-inline-photo-grid figcaption",
-      ".bc2-guidance h2",
-      ".bc2-guidance p",
-      ".bc2-next h2",
-      ".bc2-next li"
-    ];
-
-    Array.prototype.slice.call(scope.querySelectorAll(selectors.join(","))).forEach(function (el) {
-      el.setAttribute("contenteditable", "true");
+    // Generated evidence, tests, outcome, sources and identifiers are
+    // immutable. Edit recommendations or annotate a new draft item only.
+    var selector = scope.classList.contains("bc2-manual-finding")
+      ? ".bc2-finding-head strong, .bc2-block p, .bc2-block li"
+      : ".bc2-options li";
+    scope.querySelectorAll(selector).forEach(function (el) {
+      el.setAttribute("contenteditable", "plaintext-only");
       el.setAttribute("spellcheck", "true");
       el.classList.add("bc2-editable");
     });
+  }
+
+  function setOutcome(root, outcome) {
+    root.dataset.outcome = outcome;
+    var badge = root.querySelector(".bc2-status");
+    badge.textContent = outcome;
+    badge.className = "bc2-status bc2-" + outcome.toLowerCase();
+    var print = document.querySelector("#bc2EditorBar .bc2-print");
+    if (print) print.textContent = outcome === "Draft" ? "Print draft" : "Print / Save PDF";
+  }
+
+  function validatePreview(root) {
+    setOutcome(root, "Draft");
+    var data = window.gatherInspectionData();
+    if (inspectionState(data) !== root.previewState) return null;
+    var generated = root.querySelectorAll(".bc2-finding:not(.bc2-manual-finding)");
+    var groups = groupClientFindings(filterClientFindings(data.findings));
+    if (generated.length !== groups.length) return null;
+    var manual = root.querySelector(".bc2-manual-finding");
+    setOutcome(root, reportOutcome(data, groups, manual));
+    return data;
   }
 
   function syncFindingControls(root) {
@@ -549,6 +584,7 @@
 
     var next = root.querySelector(".bc2-next");
     if (next) next.hidden = findings.length === 0;
+    validatePreview(root);
   }
 
   function addManualFinding(root) {
@@ -595,7 +631,7 @@
         var removeButton = event.target.closest(".bc2-finding-remove");
         if (removeButton && root.contains(removeButton)) {
           var article = removeButton.closest(".bc2-finding");
-          if (article) article.remove();
+          if (article && article.classList.contains("bc2-manual-finding")) article.remove();
           syncFindingControls(root);
           return;
         }
@@ -615,21 +651,89 @@
     if (bar) bar.remove();
   }
 
+  function reportSnapshot(root, data) {
+    var copy = root.cloneNode(true);
+    copy.querySelectorAll("button, .bc2-add-finding-row, .bc2-draft-info").forEach(function (el) { el.remove(); });
+    copy.querySelectorAll("[contenteditable]").forEach(function (el) {
+      el.textContent = el.textContent;
+      el.removeAttribute("contenteditable");
+    });
+    copy.setAttribute("data-archived", "true");
+    copy.removeAttribute("inert");
+    return {
+      createdAt: new Date().toISOString(),
+      reportVersion: REPORT_VERSION,
+      ruleVersion: data.ruleVersion || window.QLD_RULE_VERSION,
+      outcome: root.dataset.outcome,
+      html: copy.outerHTML,
+      styles: document.getElementById("customerReportV2Styles").textContent
+    };
+  }
+
+  async function printReport(root, bar) {
+    if (!root || root.inert) return;
+    root.inert = true;
+    bar.inert = true;
+    try {
+      await waitForReportImages(root);
+      if (!root.isConnected) return;
+      if (Array.from(root.querySelectorAll("img")).some(function (img) { return !img.complete || !img.naturalWidth; })) {
+        throw new Error("An evidence photo did not load. Retry or exclude it from this guide.");
+      }
+      var data = validatePreview(root);
+      if (!data) throw new Error("The inspection changed. Reset the preview before printing.");
+      if (root.dataset.outcome !== "Draft") {
+        var snapshot = reportSnapshot(root, data);
+        if (!snapshot.ruleVersion || typeof window.archiveReportSnapshot !== "function") {
+          throw new Error("The report archive or rule version is unavailable. Reload before printing.");
+        }
+        await window.archiveReportSnapshot(data.id, snapshot);
+        if (!root.isConnected || !validatePreview(root) || root.dataset.outcome !== snapshot.outcome ||
+            reportSnapshot(root, data).html !== snapshot.html) {
+          throw new Error("The inspection changed while saving. Reset the preview before printing.");
+        }
+        root.setAttribute("data-archived", "true");
+      }
+      window.print();
+    } catch (error) {
+      window.alert("Printing stopped. " + error.message);
+    } finally {
+      root.removeAttribute("data-archived");
+      root.inert = false;
+      bar.inert = false;
+    }
+  }
+
+  // Native browser printing cannot await a save. Without a validated
+  // snapshot, print only a draft, even when the preview had been complete.
+  window.addEventListener("beforeprint", function () {
+    var root = document.getElementById("customerReportV2Root");
+    if (!root) return;
+    if (!root.hasAttribute("data-archived") || !validatePreview(root) || root.dataset.outcome === "Draft") {
+      root.removeAttribute("data-archived");
+      setOutcome(root, "Draft");
+    }
+  });
+  window.addEventListener("afterprint", function () {
+    var root = document.getElementById("customerReportV2Root");
+    if (root) {
+      root.removeAttribute("data-archived");
+      validatePreview(root);
+    }
+  });
+
   function ensureEditorBar() {
     removeEditorBar();
     var bar = document.createElement("div");
     bar.id = "bc2EditorBar";
     bar.innerHTML =
-      '<span class="bc2-editor-note">Report preview — click text to edit</span>' +
+      '<span class="bc2-editor-note">Edit repair options in preview</span>' +
       '<button class="bc2-print" type="button">Print / Save PDF</button>' +
-      '<button class="bc2-reset" type="button">Reset generated wording</button>' +
+      '<button class="bc2-reset" type="button">Reset preview</button>' +
       '<button class="bc2-close" type="button">Close</button>';
 
     bar.querySelector(".bc2-print").addEventListener("click", function () {
-      var root = document.getElementById("customerReportV2Root");
-      waitForReportImages(root).then(function () {
-        window.setTimeout(function () { window.print(); }, 60);
-      });
+      printReport(document.getElementById("customerReportV2Root"), bar);
     });
 
     bar.querySelector(".bc2-reset").addEventListener("click", function () {
@@ -651,8 +755,8 @@
     document.body.classList.add("download-mode", "customer-report-v2");
     var closeBtn = document.getElementById("downloadCloseBtn");
     if (closeBtn) closeBtn.hidden = true;
-    enableReportEditing(reportRoot);
     ensureEditorBar();
+    enableReportEditing(reportRoot);
     window.scrollTo(0, 0);
   };
 
