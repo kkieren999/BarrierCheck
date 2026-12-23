@@ -197,6 +197,7 @@
 
     try {
       firebaseApp = firebase.initializeApp(FIREBASE_CONFIG);
+      initialiseBarrierAppCheck();
       firebaseAuth = firebase.auth();
       firebaseDb = firebase.firestore();
       firebaseStorage = firebase.storage ? firebase.storage() : null;

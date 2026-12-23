@@ -410,3 +410,19 @@ exports.deleteMyAccount = onCall(
 
 const { createIronGateInspection } = require("./irongate-integration");
 exports.createIronGateInspection = createIronGateInspection;
+
+// The off switch leaves the callable protected and the client in reference mode.
+// Bind the secret only on enabled deployments. No other function receives it.
+const askConfig = require("./ask-config");
+const { createAskHandler } = require("./ask-handler");
+if (askConfig.enabled && !/^[\w-]{20,120}$/.test(askConfig.siteKey)) {
+  throw new Error("Configure the public Firebase App Check site key before enabling Ask BarrierAI.");
+}
+const askKey = askConfig.enabled ? defineSecret("OPENAI_API_KEY") : null;
+exports.askBarrierAI = onCall({
+  region: REGION,
+  enforceAppCheck: true,
+  secrets: askKey ? [askKey] : [],
+  timeoutSeconds: 30,
+  maxInstances: 3
+}, createAskHandler({ db, HttpsError, getKey: () => askKey ? askKey.value() : "" }));

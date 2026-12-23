@@ -2340,6 +2340,9 @@ body.firebase-signed-out .review-summary-btn {
   display: none !important;
 }
 
+body.on-ask .review-summary-btn,
+.inspection-bottom-nav .tab[hidden],
+body.download-mode .page#ask:not(#home),
 body.on-summary .review-summary-btn {
   display: none !important;
 }
@@ -2393,7 +2396,7 @@ body.inspection-active .content {
   -webkit-backdrop-filter: blur(18px);
   box-shadow: 0 14px 34px rgba(3, 40, 106, 0.18);
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--inspection-tab-count, 5), minmax(0, 1fr));
   overflow: visible;
 }
 
@@ -2409,6 +2412,13 @@ body.inspection-active .content {
   width: 27px;
   height: 27px;
 }
+
+body.inspection-active.ask-enabled .inspection-bottom-nav {
+  --inspection-tab-count: 6;
+}
+
+body.on-ask .content { padding-bottom: calc(115px + env(safe-area-inset-bottom)); }
+@media print { body .page#ask { display: none !important; } }
 
 .inspection-bottom-nav .tab.active::after {
   left: 24%;
@@ -2487,7 +2497,7 @@ body.download-mode .review-summary-btn {
   }
 
   .inspection-bottom-nav {
-    grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+    grid-template-columns: repeat(var(--inspection-tab-count, 5), minmax(0, 1fr)) !important;
     overflow: visible !important;
   }
 
