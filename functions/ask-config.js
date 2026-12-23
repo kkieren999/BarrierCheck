@@ -8,13 +8,5 @@
     module.exports = config;
   } else {
     root.BarrierAIConfig = config;
-    if (config.enabled && config.siteKey) {
-      const script = document.createElement("script");
-      script.src = "https://www.gstatic.com/firebasejs/10.13.2/firebase-app-check-compat.js";
-      script.onload = function () {
-        if (root.firebaseApp && !root.barrierCheckReady) root.initialiseBarrierAppCheck();
-      };
-      document.head.appendChild(script);
-    }
   }
 })(typeof window === "object" ? window : globalThis);

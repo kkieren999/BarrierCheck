@@ -129,9 +129,9 @@
       local.disabled = !connected() || s.busy;
       local.parentElement.hidden = !connected();
       get("status").textContent = offline ? "Offline references" : localOnly() ? "On-device reference search" : "Inspection assistant";
-      s.measure.parentElement.hidden = s.measure.options.length < 2 || localOnly();
-      s.measure.disabled = s.busy || localOnly();
-      if (localOnly()) s.measure.value = "";
+      s.measure.parentElement.hidden = s.measure.options.length < 2;
+      s.measure.disabled = s.busy;
+
       get("privacy").textContent = localOnly()
         ? (connected() ? "" : offline ? "You're offline. " : "AI answers aren’t connected. ") +
           "Search uses field notes on this device. No question or measurement is sent."
@@ -197,6 +197,7 @@
       const prompt = response?.clarification || (!ai && !known && fallback.clarification);
       s.topic = "";
       if (prompt) {
+        if (known && response?.mode === "ai") s.topic = cards[0].id;
         answer(turn, /\?/.test(prompt) ? "More detail needed" : "Check the original source", prompt, "", []);
       } else if (ai) {
         answer(turn, "AI-selected guidance · Verify the source", response.answer, response.check, cards);
@@ -221,16 +222,19 @@
       const text = question.value.trim();
       if (!text) { question.focus(); return; }
       const offline = localOnly();
-      const measurement = offline ? "" : s.measure.value;
+      const measurement = s.measure.value;
       const payload = {question: text, topic: s.topic, measurement};
-      const fallback = w.BarrierSearch.lookup(text, s.topic);
+      const fallback = w.BarrierSearch.lookup(text, s.topic, measurement);
       const id = ++s.request;
       setBusy(true);
       s.notice.textContent = "Checking Queensland references…";
       clear.hidden = false;
       get("suggestions").hidden = true;
       let response, timer, reason = offline ? "On-device reference search" : "";
-      if (!offline) {
+      // Link-only referrals and local clarification prompts have no AI evidence.
+      const localReferral = fallback.cards.length && fallback.cards.every(card => sources.get(card.source)?.type === "link");
+      if (localReferral) reason = "Source locator · Check the original document";
+      if (!offline && !localReferral && !fallback.clarification) {
         try {
           response = await Promise.race([
             w.callFirebaseFunction("askBarrierAI", payload),

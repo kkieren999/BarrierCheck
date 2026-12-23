@@ -1,5 +1,6 @@
 "use strict";
 
+const search = require("./ask-search");
 const { createHash } = require("node:crypto");
 
 const MEASUREMENTS = new Set([
@@ -151,15 +152,15 @@ function readResponse(response, evidence) {
 }
 
 function createAskHandler({ db, HttpsError, getKey, fetchImpl = globalThis.fetch,
-  register = require("./ask-sources.js"), lookup = require("./ask-search.js").lookup }) {
+  register = require("./ask-sources.js"), lookup = search.lookup }) {
   return async request => {
     const uid = request.auth?.uid;
     if (!uid) throw new HttpsError("unauthenticated", "Sign in to use Ask BarrierAI.");
     const input = validate(request.data, register.cards, HttpsError);
-    const result = lookup(input.question, input.topic);
+    const result = lookup(input.question, input.topic, input.measurement);
     const matches = result.cards.slice(0, 4);
     const evidence = [];
-    for (const { id } of matches) {
+    for (const { id } of search.candidates(matches, input.question)) {
       // Re-read the canonical card. Link-only documents never go to the provider.
       const card = register.cards.find(item => item.id === id);
       const source = register.sources.find(item => item.id === card?.source);

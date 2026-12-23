@@ -129,3 +129,27 @@ test("every legislative card has a field case and a credited source", () => {
     assert.ok(card.url.startsWith(source.url + "#") && card.section);
   }
 });
+
+test("an explicit measurement can identify the component without making a decision", () => {
+  for (const [measurement, expected] of [
+    ["gateLatchHeight: 1450 mm", "qdc-gate"], ["nczDistance: 500 mm", "qdc-ncz"],
+    ["waterBarrierDepth: 380 mm", "qdc-water"], ["boundaryFenceHeight: 1550 mm", "qdc-boundary"]
+  ]) {
+    assert.equal(lookup("Is this enough?", "", measurement).cards[0].id, expected);
+    assert.equal(lookup("Where can I put my CPR sign?", "", measurement).cards[0].id, "cpr-location");
+  }
+});
+
+test("alternate wording, missing facts, historical questions and unsupported jurisdictions", () => {
+  assert.equal(lookup("Permitted to charge reasonable cost?").cards[0].id, "minor-repairs");
+  for (const question of ["Which height?", "Do these rules apply in NSW?", "What gate height applied in 2011?", "How do I perform CPR?"]) {
+    assert.ok(lookup(question).clarification);
+  }
+});
+
+test("related sections available to AI never turn a link into a legislative answer", () => {
+  const { candidates } = require("./ask-search");
+  assert.ok(candidates(lookup("CPR sign size").cards, "CPR sign size").some(c => c.id === "cpr-content"));
+  const technical = lookup("gate latch");
+  assert.deepEqual(candidates(technical.cards, "gate latch"), technical.cards);
+});

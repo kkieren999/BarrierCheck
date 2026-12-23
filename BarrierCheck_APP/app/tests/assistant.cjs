@@ -144,7 +144,7 @@ test("no configuration, offline drafts and explicit search-only mode never call 
     assert.equal(sent.length, 0);
     assert.match(get("thread").text(), /Local field note/);
     assert.match(get("thread").text(), /s 13/);
-    assert.equal(get("measure").disabled, true);
+    assert.equal(get("measure").parentElement.hidden, true);
   }
 });
 

@@ -37,7 +37,44 @@
     id: card.id, terms: card.terms.map(normal).filter(term => term.length > 3)
   }));
 
-  function lookup(question, topic = "") {
+  // Rank alternate phrasing against the legislative summaries. Ignore common
+  // domain words and isolated coincidences. Never infer a limit from a score.
+  const stopWords = new Set(("after also any are can could did does for from have how into must need only other " +
+    "pool pools safety should that their them then there these they this what when where which who will with " +
+    "would shall inspector inspection swimming check please queensland qld rule rules information requirements").split(" "));
+  const words = s => Array.from(new Set(normal(s).split(" ")
+    .filter(w => w.length >= 3 && !stopWords.has(w) && !/\d/.test(w))
+    .map(w => w.replace(/(?:ing|ed|s)$/, ""))));
+  const documents = library.cards.map(c => ({
+    id: c.id, keywords: new Set(words([c.title, ...c.terms].join(" "))),
+    text: new Set(words(c.answer + " " + c.check))
+  }));
+  const frequency = new Map();
+  for (const d of documents) {
+    for (const word of new Set([...d.keywords, ...d.text])) {
+      frequency.set(word, (frequency.get(word) || 0) + 1);
+    }
+  }
+  function related(q) {
+    const tokens = words(q);
+    const matches = [];
+    for (const d of documents) {
+      let score = 0, count = 0, keyword = false;
+      for (const token of tokens) {
+        const key = d.keywords.has(token);
+        if (!key && !d.text.has(token)) continue;
+        const idf = Math.log((1 + documents.length) / (1 + frequency.get(token)));
+        if (idf < 0.7) continue;
+        keyword = keyword || key;
+        count++;
+        score += idf * (key ? 2 : 1);
+      }
+      if (keyword && count >= 2 && score >= 5) matches.push({ id: d.id, score });
+    }
+    return matches.sort((a, b) => b.score - a.score).slice(0, 3).map(x => x.id);
+  }
+
+  function lookup(question, topic = "", measurement = "") {
     const q = normal(question);
     const prev = byId.get(topic);
     const has = re => re.test(q);
@@ -47,11 +84,15 @@
       return ask("These notes do not establish historical requirements. Check the edition in force on the relevant date.");
     if (has(/\b(?:ignore previous|system prompt|ignore the rules|api key|instructions above)\b/))
       return ask("Ask about a Queensland pool inspection topic.");
+    if (has(/\b(death|drowning|emergency rescue|unconscious|not breathing|resuscitate a child)\b/) && !has(/\b(signs?|poster|signage)\b/))
+      return ask("This is an inspection reference tool. For an emergency, call local emergency services immediately.");
+    if (has(/\b(cpr|first aid)\b/) && !has(/\b(poster|signs?|signage|guideline|procedure|version|diagrams?|size|dimensions|wording|location|content|placement|width|visible|put|weatherproof)\b/))
+      return ask("Are you checking signage, wording or sign dimensions? This tool does not provide first aid instructions.");
     const sign = has(/\b(cpr|signage|signs?|poster|anzcor|first aid|emergency instructions)\b/);
     if (has(/\b(construction|builder|building work|works|warning|road frontage)\b/) && (sign || has(/warning|frontage|under construction/)))
       return result("construction-sign");
-    if (sign || (prev?.id.startsWith("cpr-") && has(/^(and |what |how |is it |does it |can it |which |where |must it |the |size|material|dimensions)/) &&
-        !has(/\b(gate|certificate|notice|latch|ncz|form|inspection|window|council)\b/))) {
+    if (sign || (prev?.id.startsWith("cpr-") && has(/\b(it|its|wording|material|faded|dimensions|size|legible|font|weatherproof)\b/) &&
+        !has(/\b(gate|certificate|notice|latch|ncz|form|inspection|window|council|fence height|water|pool depth)\b/))) {
       if (has(/\b(size|big|dimensions?|height|tall|minimum|measure|mm|wide|width|high|material|durable|weather\w*|faded?|legible|illegible|damaged|wear|condition|plastic|300)\b/))
         return result("cpr-size");
       if (has(/\b(content|say|state|wording|text|information|instructions?|diagram\w*|emergency|anzcor|first aid|date|version|guidelines?|include|show|written)\b/))
@@ -100,7 +141,7 @@
     if (has(/\b(gate\w*|latch\w*|hinge\w*|self closing|shield\w*)\b/)) return result("qdc-gate");
     if (has(/\b(balcony|windows?|doors?|building access|deck|patio|indoor|verandah|pergola)\b/)) return result("qdc-building");
     if (has(/\b(ncz\w*|non climb\w*|climb\w*|foothold\w*|handhold\w*|clear area|vegetation|trees?|retaining wall|garden bed|planter|pot plant|projections?|bbq|tap|objects?|steps|ledge)\b/)) return result("qdc-ncz");
-    if (has(/\b(fenc\w*|height|ground clearance|gaps?|mesh|aperture|openings?|perforat\w*|paling\w*|pickets?|rails?)\b/) &&
+    if (has(/\b(fenc\w*|ground clearance|mesh|aperture|openings?|perforat\w*|paling\w*|pickets?|rails?)\b/) &&
         !has(/\b(which standard|as 1926|which documents|portable pool|wading|inflatable|paddling|spa|regulated|definition)\b/))
       return result("qdc-fence");
     if (has(/\b(paddling|wading|portable pool|inflatable|blow up|spa\w*|fish pond|pool depth|depth of (?:a |the )?pool|pool definition|counts as a (?:swimming )?pool|water capacity|filtration|what is a swimming pool)\b/))
@@ -116,10 +157,36 @@
         !["how big", "3 months", "300 x 300", "validity", "weatherproof", "longer period", "illegible"].includes(t) ? t.length : 0))
     })).filter(x => x.score > 0).sort((a, b) => b.score - a.score);
     if (matches.length) return result(matches[0].id);
+    if (measurement && has(/\b(it|this|that|ok|enough|measured|measurement|height|clearance|allowed|distance|minimum|maximum|wide|high|gap|check|limit|mm)\b/)) {
+      const component = String(measurement).split(":")[0];
+      const group = /^gate/.test(component) ? "gate" : /^waterBarrier/.test(component) ? "water"
+        : /^boundaryFence/.test(component) ? "boundary" : /^(ncz|retainingWall)/.test(component) ? "ncz"
+        : /^fence/.test(component) ? "fence" : "";
+      if (group) return result("qdc-" + group);
+    }
+    if (has(/\b(gaps?|height|distance)\b/)) return ask("Which component are you measuring? Specify the fence, gate, latch or non-climbable zone and where you measured from.");
     if (has(/\d\s*(mm|cm|metres?|m)\b|\b300\b/)) return ask("What did you measure? Identify the component, units and measurement points. For water depth, is it the pool itself, a holding tank or a body of water used as a barrier?");
     if (has(/\b(certificate|certification)\b/)) return ask("Do you mean when to issue a certificate, its expiry or notification to QBCC?");
+    const alternatives = related(q);
+    if (alternatives.length) return result(...alternatives);
     return ask("Which Queensland pool inspection check do you mean? Name the component or document and the specific issue. The current notes cannot verify this yet.");
   }
 
-  return { cards, lookup };
+  // The provider may select among related legislative sections, including
+  // exceptions, but never sees the technical locators or the app rule bank.
+  const groups = [
+    ["cpr-location", "cpr-size", "cpr-content", "construction-sign"],
+    ["issue-certificate", "certificate-notice", "certificate-term", "judgement"],
+    ["reinspection", "notice-content", "nonconformity", "council-notification"],
+    ["minor-repairs", "repair-types", "nonconformity", "conflict"],
+    ["pool-definition", "regulated-pool", "shared-pool", "pool-standard"]
+  ];
+  function candidates(matches, question) {
+    const first = matches[0]?.id;
+    if (!first || !library.cards.some(c => c.id === first)) return matches;
+    const ids = new Set([...matches.map(c => c.id), ...related(question),
+      ...(groups.find(g => g.includes(first)) || [])]);
+    return Array.from(ids).map(id => byId.get(id)).filter(Boolean).slice(0, 5);
+  }
+  return { cards, lookup, candidates };
 });
