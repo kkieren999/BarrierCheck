@@ -257,6 +257,9 @@
   }
 
   function scheduleRefresh() {
+    // Navigation and job identity change immediately; only expensive progress
+    // recomputation is debounced. Never carry a prior job's return label.
+    updateReturnButton();
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(() => {
       updateReturnButton();
