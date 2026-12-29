@@ -838,49 +838,7 @@
   }
 
   function patchCompletionRules() {
-    window.barrierComplete = function (data) {
-      var fields = data && data.fields || {};
-      var config = null;
-      try { config = fields.barrierLayoutConfig ? normaliseLayout(JSON.parse(fields.barrierLayoutConfig)) : null; } catch (error) { config = null; }
-      if (!config || !config.configuration || !config.fences.length || !window.qldSectionGaps || window.qldSectionGaps(data, "barrier").length) return false;
-      var sections = data && data.fenceSections || [];
-      if (sections.length !== config.fences.length) return false;
-      return sections.every(function (section) {
-        var f = section && section.fields || {};
-        return ["fenceLocation", "fenceType", "fenceHeight", "fenceGroundClearance", "fenceGaps", "fenceStrengthRigid", "fenceFixingsSecure"].every(function (key) {
-          return String(f[key] === undefined || f[key] === null ? "" : f[key]).trim() !== "";
-        });
-      });
-    };
-
-    window.climbabilityComplete = function (data) {
-      var fields = data && data.fields || {};
-      var config = null;
-      try { config = fields.barrierLayoutConfig ? normaliseLayout(JSON.parse(fields.barrierLayoutConfig)) : null; } catch (error) { config = null; }
-      if (!config || !config.fences.length || !window.qldSectionGaps || window.qldSectionGaps(data, "climbability").length) return false;
-      var sections = data && data.climbabilitySections || [];
-      if (sections.length !== config.fences.length) return false;
-      var required = [
-        "nczLocation",
-        "nczSideOfBarrier",
-        "ncz900Provided",
-        "nczCorrectSide",
-        "nczNoHandholdsFootholds",
-        "nczProjectionsIndentationsCompliant",
-        "nczVegetationNonClimbable",
-        "nczObjectsRemoved",
-        "stepsLedgesRaisedAreasClear",
-        "tapsPowerOutletsAssessed",
-        "raisedGardenBedsAssessed",
-        "nczCompliant"
-      ];
-      return sections.every(function (section) {
-        var f = section && section.fields || {};
-        return required.every(function (key) {
-          return String(f[key] === undefined || f[key] === null ? "" : f[key]).trim() !== "";
-        });
-      });
-    };
+    // Completion is calculated by the shared snapshot validator in qld-workflow.
   }
 
   function patchLifecycle() {

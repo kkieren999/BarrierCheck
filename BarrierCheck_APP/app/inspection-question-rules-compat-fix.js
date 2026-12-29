@@ -109,59 +109,7 @@
   }
 
   function patchCompletionRules() {
-    var priorBarrierComplete = window.barrierComplete;
-    if (typeof priorBarrierComplete === "function" && !priorBarrierComplete.__bcqRequiredWrapped) {
-      var wrappedBarrier = function (data) {
-        if (!priorBarrierComplete.apply(this, arguments)) return false;
-        var fields = data && data.fields || {};
-        var layout = parseJson(fields.barrierLayoutConfig || "", { fences: [] });
-        var cfg = parseJson(fields.barrierQuestionConfig || "", { fences: {} });
-        return (layout.fences || []).length > 0 && (layout.fences || []).every(function (fence) {
-          var meta = cfg.fences && cfg.fences[fence.id] || {};
-          return !!(
-            clean(meta.materialType) &&
-            clean(meta.finishSafe) &&
-            clean(meta.groundOpeningObserved)
-          );
-        });
-      };
-      wrappedBarrier.__bcqRequiredWrapped = true;
-      window.barrierComplete = wrappedBarrier;
-    }
-
-    var priorNczComplete = window.climbabilityComplete;
-    if (typeof priorNczComplete === "function" && !priorNczComplete.__bcqRequiredWrapped) {
-      var wrappedNcz = function (data) {
-        if (!priorNczComplete.apply(this, arguments)) return false;
-        var fields = data && data.fields || {};
-        var layout = parseJson(fields.barrierLayoutConfig || "", { fences: [] });
-        var cfg = parseJson(fields.barrierQuestionConfig || "", { fences: {} });
-        return (layout.fences || []).every(function (fence) {
-          var meta = cfg.fences && cfg.fences[fence.id] || {};
-          return !!clean(meta.nczClimbables);
-        });
-      };
-      wrappedNcz.__bcqRequiredWrapped = true;
-      window.climbabilityComplete = wrappedNcz;
-    }
-
-    var priorGateComplete = window.gateComplete;
-    if (typeof priorGateComplete === "function" && !priorGateComplete.__bcqRequiredWrapped) {
-      var wrappedGate = function (data) {
-        if (!priorGateComplete.apply(this, arguments)) return false;
-        // Home lists assess saved inspections. Never use another job's open controls.
-        var fields = data && data.fields || {};
-        var layout = parseJson(fields.barrierLayoutConfig, {});
-        var cfg = parseJson(fields.barrierQuestionConfig, {});
-        return (layout.gates || []).length === (data.gateSections || []).length &&
-          (layout.gates || []).every(function (gate) {
-            var meta = cfg.gates && cfg.gates[gate.id];
-            return meta && (meta.gapObserved === "Yes" || meta.gapObserved === "No");
-          });
-      };
-      wrappedGate.__bcqRequiredWrapped = true;
-      window.gateComplete = wrappedGate;
-    }
+    // Completion is calculated by the shared snapshot validator in qld-workflow.
   }
 
   function patchLoadMigration() {

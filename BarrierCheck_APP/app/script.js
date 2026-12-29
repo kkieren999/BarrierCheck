@@ -1342,6 +1342,7 @@ function showTab(tabName) {
   updateNavLock();
   window.scrollTo(0, restore ? restore.scroll : 0);
   if (tabName === "ask") window.BarrierAI.enter(previous);
+  if (window.qldScheduleReviewRefresh) window.qldScheduleReviewRefresh();
 }
 
 function updateNavLock() {
@@ -1614,7 +1615,7 @@ function getInspectionById(id) {
 // interrupted page load skipped an inspection module.
 function inspectionModulesLoaded() {
   if (window.qldDecision && window.qldPhysicalGaps && window.BarrierCheckInitialiseLayoutFromForm &&
-      window.BarrierCheckQuestionRulesSync && window.BarrierCheckRefreshQuestionSafeguards) return true;
+      window.BarrierCheckQuestionRulesSync && window.BarrierCheckRefreshQuestionSafeguards && window.qldRenderReviewIssues) return true;
   alert("Inspection checks did not finish loading. Refresh the page before opening or starting a job.");
   return false;
 }
@@ -1937,132 +1938,14 @@ function getSectionCompletion(data) {
   };
 }
 
-function detailsComplete(data) {
-  if (!window.qldSectionGaps || window.qldSectionGaps(data, "details").length) return false;
-  var f = data.fields || {};
-  return fieldsFilled(f, [
-    "inspectionDate",
-    "inspectorName",
-    "ownerName",
-    "propertyAddress",
-    "inspectionType",
-    "inspectionPurpose",
-    "poolType",
-    "sharedPool",
-    "holds300mmWater",
-    "regulatedPool",
-    "regulatedLand",
-    "multiplePools",
-    "sharedStatusConfirmed",
-    "poolTypeConfirmed",
-    "weatherVisibility",
-    "siteAccessCondition"
-  ]);
+function sectionComplete(data, key) {
+  return !!window.qldSectionGaps && !window.qldSectionGaps(data, key).length;
 }
-
-function barrierComplete(data) {
-  var f = data.fields || {};
-  var staticComplete = fieldsFilled(f, [
-    "barrierLocation",
-    "barrierSurroundsPool",
-    "buildingAccessControlled",
-    "neighbourAccessControlled",
-    "poolAreaFreeOfUnrelatedStructures"
-  ]);
-
-  var fenceSections = data.fenceSections || [];
-  var fenceComplete = fenceSections.length > 0 && fenceSections.every(function (section) {
-    return fieldsFilled(section.fields || {}, ["fenceLocation", "fenceType", "fenceHeight", "fenceGroundClearance", "fenceGaps", "fenceStrengthRigid"]);
-  });
-
-  var optionalDynamicComplete = dynamicSectionsComplete(data.balconySections, ["balconyLocation", "balconyBarrierCompliant"]) &&
-    dynamicSectionsComplete(data.retainingWallSections, ["retainingWallLocation", "retainingWallCompliant"]) &&
-    dynamicSectionsComplete(data.boundarySections, ["boundaryLocation", "boundaryCompliant"]) &&
-    dynamicSectionsComplete(data.specialPoolFeatureSections, ["specialPoolFeatureLocation", "specialPoolFeatureType", "poolWallUsedAsBarrier", "poolWallHeightCompliant", "ladderAccessSecured"]) &&
-    dynamicSectionsComplete(data.waterBarrierSections, ["waterBarrierLocation", "waterBarrierType", "waterBarrierDepth", "waterBarrierCompliant"]) &&
-    dynamicSectionsComplete(data.barrierWindowSections, ["barrierWindowLocation", "barrierWindowOpeningRestricted", "barrierWindowFixingsRequireTools", "barrierWindowCompliant"]) &&
-    dynamicSectionsComplete(data.barrierDoorSections, ["barrierDoorLocation", "barrierDoorType", "barrierDoorSelfClosing", "barrierDoorSelfLatching", "barrierDoorCompliant"]);
-
-  return staticComplete && fenceComplete && optionalDynamicComplete;
-}
-
-
-function climbabilityComplete(data) {
-  var f = data.fields || {};
-  var staticComplete = fieldsFilled(f, [
-    "nczOverallLocation",
-    "nczSideOfBarrier",
-    "ncz900Provided",
-    "nczCorrectSide",
-    "nczNoHandholdsFootholds",
-    "nczProjectionsIndentationsCompliant",
-    "nczVegetationNonClimbable",
-    "nczObjectsRemoved",
-    "additionalClearAreaLocation",
-    "additionalClearAreaRequired",
-    "additionalClearAreaMaintained",
-    "effectiveBarrierHeightMaintained",
-    "stepsLedgesRaisedAreasClear",
-    "tapsPowerOutletsAssessed",
-    "raisedGardenBedsAssessed"
-  ]);
-
-  var climbabilitySections = data.climbabilitySections || [];
-  var itemComplete = climbabilitySections.length > 0 && climbabilitySections.every(function (section) {
-    return fieldsFilled(section.fields || {}, ["nczLocation", "nczObjectType", "nczCompliant"]);
-  });
-
-  return staticComplete && itemComplete;
-}
-
-function gateComplete(data) {
-  if (!window.qldSectionGaps || window.qldSectionGaps(data, "gate").length) return false;
-  var gateSections = data.gateSections || [];
-  return gateSections.length > 0 && gateSections.every(function (section) {
-    return fieldsFilled(section.fields || {}, [
-      "gateLocation",
-      "gateType",
-      "gateSwingsAway",
-      "gateSelfClosing",
-      "gateSelfLatching",
-      "gateClosesFromAnyPosition",
-      "gateLatchPreventsReopening",
-      "gateFullArc",
-      "gateCannotBeProppedOpen",
-      "gateGapUnderCompliant",
-      "gateLatchHeightCompliant",
-      "gateLatchShielded",
-      "gateLatchReachThroughGaps",
-      "gateHingesSafe",
-      "gateHardwareSecure"
-    ]);
-  });
-}
-
-
-function safetyComplete(data) {
-  if (!window.qldSectionGaps || window.qldSectionGaps(data, "safety").length) return false;
-  var f = data.fields || {};
-  var staticComplete = fieldsFilled(f, [
-    "sharpEdgesAbsent",
-    "sharpProjectionsAbsent",
-    "entrapmentSpacesAbsent",
-    "looseBrokenComponentsAbsent",
-    "rustedWeakenedComponentsAbsent",
-    "siteHazardsNoted",
-    "overallInspectionResult",
-    "certificateReadyToIssue",
-    "nonconformityNoticeRequired",
-    "reinspectionRequired",
-    "ownerAdvisedActions"
-  ]);
-
-  var optionalDynamicComplete = dynamicSectionsComplete(data.temporaryFenceSections, ["temporaryFencingPresent", "temporaryFenceSecure", "buildingWorkAffectingBarrier", "barrierNotAlteredUnsafely"]) &&
-    dynamicSectionsComplete(data.decommissionedPoolSections, ["poolClaimedDecommissioned", "cannotHold300mmWater", "convertedPoolUse", "registerUpdateRequired"]) &&
-    dynamicSectionsComplete(data.referralSections, ["referralType", "referralRecommended", "referralActionNoted"]);
-
-  return staticComplete && optionalDynamicComplete;
-}
+function detailsComplete(data) { return sectionComplete(data, "details"); }
+function barrierComplete(data) { return sectionComplete(data, "barrier"); }
+function climbabilityComplete(data) { return sectionComplete(data, "climbability"); }
+function gateComplete(data) { return sectionComplete(data, "gate"); }
+function safetyComplete(data) { return sectionComplete(data, "safety"); }
 
 function fieldsFilled(fields, names) {
   return names.every(function (name) {
@@ -4584,6 +4467,7 @@ function markRequiredFieldByName(scope, name) {
 }
 
 function updateRequiredFieldMarkers() {
+  if (window.qldScheduleReviewRefresh) { window.qldScheduleReviewRefresh(); return; }
   qsa(".required-field, .required-missing").forEach(function (el) {
     el.classList.remove("required-field");
     el.classList.remove("required-missing");
@@ -4659,6 +4543,7 @@ function fillRuleTemplate(template, data) {
 
 function evaluateComplianceForElement(el) {
   if (!el || !el.name || !el.hasAttribute("data-save")) return null;
+  if (window.qldElementApplicable && !window.qldElementApplicable(el)) return null;
   var value = getFieldElementValue(el);
   var rule = getComplianceRuleForField(el.name);
   if (!rule) return null;
@@ -5416,9 +5301,9 @@ function barrierWindowTemplate(number) {
     '<div class="form-grid">' +
       '<label class="field full"><span>Protection assessed</span><select data-save name="barrierWindowMethod"><option value=""></option><option>Restricted opening</option><option>Fixed screen or bars</option><option>Height and clearances</option><option>Documented exception</option><option value="Fail">Unprotected opening (Fail)</option></select></label>' +
       '<label class="field full"><span>Window Location</span><input data-save name="barrierWindowLocation" type="text" placeholder="e.g. Bedroom window facing pool area" /></label>' +
-      '<label class="field"><span>Opening restricted where required</span><select data-save name="barrierWindowOpeningRestricted"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
-      '<label class="field"><span>Screen / bars / mesh fixed correctly</span><select data-save name="barrierWindowScreenBarsMeshFixed"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
-      '<label class="field"><span>Fixings require tools to remove</span><select data-save name="barrierWindowFixingsRequireTools"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
+      '<label class="field" data-qld-if="windowRestricted"><span>Opening restricted where required</span><select data-save name="barrierWindowOpeningRestricted"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
+      '<label class="field" data-qld-if="windowScreen"><span>Screen / bars / mesh fixed correctly</span><select data-save name="barrierWindowScreenBarsMeshFixed"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
+      '<label class="field" data-qld-if="windowScreen"><span>Fixings require tools to remove</span><select data-save name="barrierWindowFixingsRequireTools"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
       '<label class="field"><span>Compliant</span><select data-save name="barrierWindowCompliant"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
       '<label class="field full"><span>Comments / Recommendation</span><textarea data-save name="barrierWindowComments" placeholder="Notes about window opening, restrictor, bars, mesh, fixings or recommendation..."></textarea></label>' +
     '</div>' +
@@ -5442,10 +5327,10 @@ function barrierDoorTemplate(number) {
       '<label class="field full"><span>Access route</span><select data-save name="barrierDoorRoute"><option value=""></option><option value="Fail">Direct building door to outdoor pool (Fail)</option><option>Intervening compliant barrier</option><option>Indoor child-resistant doorset</option><option>Qualifying open-sided area</option><option>Wall without opening</option><option>Documented exception</option></select></label>' +
       '<label class="field full"><span>Location</span><input data-save name="barrierDoorLocation" type="text" placeholder="e.g. Patio sliding door" /></label>' +
       '<label class="field"><span>Access Type</span><select data-save name="barrierDoorType"><option value=""></option><option>Door</option><option>Sliding door</option><option>Pet door</option><option>Building wall</option><option>Other</option></select></label>' +
-      '<label class="field"><span>Self-closing</span><select data-save name="barrierDoorSelfClosing"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
-      '<label class="field"><span>Self-latching</span><select data-save name="barrierDoorSelfLatching"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
+      '<label class="field" data-qld-if="indoorDoor"><span>Self-closing</span><select data-save name="barrierDoorSelfClosing"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
+      '<label class="field" data-qld-if="indoorDoor"><span>Self-latching</span><select data-save name="barrierDoorSelfLatching"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
       '<label class="field"><span>Direct access controlled</span><select data-save name="barrierDoorCompliant"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
-      '<label class="field"><span>Fire exit not compromised</span><select data-save name="barrierDoorFireExitSafe"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
+      '<label class="field" data-qld-if="doorFireExit"><span>Fire exit not compromised</span><select data-save name="barrierDoorFireExitSafe"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
       '<label class="field full"><span>Comments / Recommendation</span><textarea data-save name="barrierDoorComments" placeholder="Notes about door/building access, latch, fire exit or recommendation..."></textarea></label>' +
     '</div>' +
     '<div class="photo-widget" data-photo-area="barrier-door-' + number + '"><button class="camera-btn" type="button">+ Evidence Photo</button><input type="file" accept="image/*" capture="environment" multiple hidden /><div class="photo-grid"></div></div>';
@@ -5471,7 +5356,7 @@ function temporaryFenceTemplate(number) {
       '<label class="field" data-qld-if="temporary"><span>Expiry of current period, up to three months</span><input data-save name="temporaryPeriodEnd" type="date" /></label>' +
       '<label class="field" data-qld-if="temporary"><span>Work, approver and approval or notice reference. Include prior periods and written extensions where required.</span><input data-save name="temporaryBasis" type="text" /></label>' +
       '<label class="field" data-qld-if="temporary"><span>Applicable period, safety checks and required approval or notice verified</span><select data-save name="temporaryApprovalValid"><option value=""></option><option>Pass</option><option>Fail</option></select></label>' +
-      '<label class="field"><span>Temporary fence appears secure</span><select data-save name="temporaryFenceSecure"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
+      '<label class="field" data-qld-if="temporary"><span>Temporary fence appears secure</span><select data-save name="temporaryFenceSecure"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
       '<label class="field"><span>Building work affecting barrier noted</span><select data-save name="buildingWorkAffectingBarrier"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
       '<label class="field"><span>Barrier not removed or altered unsafely</span><select data-save name="barrierNotAlteredUnsafely"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
       '<label class="field"><span>Minor repairs / maintenance noted</span><select data-save name="minorRepairsMaintenanceNoted"><option value=""></option><option>Yes</option><option>No</option><option>N/A</option></select></label>' +
@@ -5556,7 +5441,7 @@ function gateTemplate(number) {
         '<label class="field" data-qld-if="shield"><span>Largest opening within required 450 mm shield area (mm), maximum 10</span><input data-save name="gateLatchShieldGap" type="number" min="0" step="any" /></label>' +
         '<label class="field" data-qld-if="shield"><span>Record release location, reach measurements, shielding and hand-hole checks</span><input data-save name="gateLatchBasis" type="text" /></label>' +
         '<label class="field"><span>Latch height compliant</span><select data-save name="gateLatchHeightCompliant"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
-        '<label class="field"><span>Latch shielded if required</span><select data-save name="gateLatchShielded"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
+        '<label class="field" data-qld-if="shield"><span>Latch shielded if required</span><select data-save name="gateLatchShielded"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
         '<label class="field"><span>Latch cannot be reached through gaps</span><select data-save name="gateLatchReachThroughGaps"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
         '<label class="field"><span>Hinges safe / not climbable</span><select data-save name="gateHingesSafe"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
         '<label class="field"><span>Gate hardware secure and functional</span><select data-save name="gateHardwareSecure"><option value=""></option><option>Pass</option><option>Fail</option><option>N/A</option></select></label>' +
@@ -6137,7 +6022,7 @@ function markFailures() {
 
     var failedSelect = false;
     card.querySelectorAll("select").forEach(function (select) {
-      if (select.value === "Fail") failedSelect = true;
+      if (select.value === "Fail" && (!window.qldElementApplicable || window.qldElementApplicable(select))) failedSelect = true;
     });
 
     card.classList.toggle("defect-active", nonCompliant);
@@ -6310,9 +6195,13 @@ function renderSummaryPage() {
       safety: "Safety"
     };
     Object.keys(status.sections || {}).forEach(function (key) {
-      var row = document.createElement("div");
+      var row = document.createElement("button");
+      row.type = "button";
       row.className = "summary-completion-row " + (status.sections[key].complete ? "complete" : "incomplete");
-      row.innerHTML = '<span>' + escapeHtml(labels[key] || key) + '</span><strong>' + (status.sections[key].complete ? "Complete" : "Incomplete") + '</strong>';
+      var progress = decision && decision.progress && decision.progress[key];
+      var count = progress ? progress.completed + "/" + progress.total + " checks" : "";
+      row.innerHTML = '<span>' + escapeHtml(labels[key] || key) + ' <small>' + count + '</small></span><strong>' + (status.sections[key].complete ? "Complete" : "Incomplete") + ' ›</strong>';
+      row.addEventListener("click", function () { showTab(key); });
       completion.appendChild(row);
     });
   }
@@ -6391,7 +6280,7 @@ function addCardToSummary(card, fallbackTitle, locationSelector) {
 
   var failed = [];
   card.querySelectorAll("select").forEach(function (select) {
-    if (select.value === "Fail") failed.push(select);
+    if (select.value === "Fail" && (!window.qldElementApplicable || window.qldElementApplicable(select))) failed.push(select);
   });
 
   var comments = [];
@@ -6422,7 +6311,7 @@ function applyComplianceMarkerForElement(el) {
 
 function updateChangedFieldUi(el) {
   if (!el) return;
-  if (typeof markRequiredElement === "function") markRequiredElement(el);
+  if (getRequiredFieldContainer(el)?.classList.contains("required-field")) markRequiredElement(el);
   applyComplianceMarkerForElement(el);
 
   if (el.name === "gateLatchHeightCompliant") {

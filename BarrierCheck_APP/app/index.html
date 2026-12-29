@@ -5,7 +5,7 @@
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
 <title>BarrierCheck Pool Inspection Software</title>
-<link href="./styles.css?v=20261223ai1" rel="stylesheet"/>
+<link href="./styles.css?v=20261229review1" rel="stylesheet"/>
 <link href="./ask-ai.css?v=20261223ai1" rel="stylesheet"/>
 <script defer="" src="https://www.gstatic.com/firebasejs/10.13.2/firebase-app-compat.js"></script>
 <script defer="" src="https://www.gstatic.com/firebasejs/10.13.2/firebase-app-check-compat.js"></script>
@@ -14,13 +14,14 @@
 <script defer="" src="https://www.gstatic.com/firebasejs/10.13.2/firebase-storage-compat.js"></script>
 <script defer="" src="https://www.gstatic.com/firebasejs/10.13.2/firebase-functions-compat.js"></script>
 <script defer src="../../functions/ask-config.js?v=20261223ai1"></script>
-<script defer src="./script.js?v=20261223ai1"></script>
-<script defer src="./qld-physical.js?v=20261223qld3"></script>
-<script defer src="./inspection-streamline.js?v=20261223qld3"></script>
+<script defer src="./script.js?v=20261229review1"></script>
+<script defer src="./qld-physical.js?v=20261229review1"></script>
+<script defer src="./inspection-streamline.js?v=20261229review1"></script>
 <script defer src="./address-autocomplete-layout-fix.js?v=20261223qld3"></script>
 <script defer src="./inspection-question-rules.js?v=20261223qld3"></script>
-<script defer src="./inspection-question-rules-compat-fix.js?v=20261223qld3"></script>
-<script defer src="./qld-workflow.js?v=20261223qld3"></script>
+<script defer src="./inspection-question-rules-compat-fix.js?v=20261229review1"></script>
+<script defer src="./qld-workflow.js?v=20261229review1"></script>
+<script defer src="./inspection-review.js?v=20261229review1"></script>
 <script defer src="./rectification-library.js?v=20261223qld3"></script>
 <script defer src="./report-logic-bank.js?v=20261223qld3"></script>
 <script defer src="./customer-report-v2.js?v=20261223qld3"></script>
@@ -965,8 +966,8 @@
 <label class="field">
 <span>CPR sign attached to barrier or displayed near pool</span>
 <select data-save="" name="cprSignPresentSafety">
-<option>Pass</option>
-<option>Fail</option>
+<option value="Pass">Present (Pass)</option>
+<option value="Fail">Missing (Fail)</option>
 
 </select>
 </label>
@@ -1400,9 +1401,9 @@
         <strong>Legal & Support</strong>
         <nav class="settings-legal-links" aria-label="Legal and support links">
           <a href="/privacy/" target="_blank" rel="noopener">Privacy Policy</a>
-          <a href="./terms.html" target="_blank" rel="noopener">Terms of Service</a>
-          <a href="./refunds.html" target="_blank" rel="noopener">Refund Policy</a>
-          <a href="./contact.html" target="_blank" rel="noopener">Contact Support</a>
+          <a href="/terms/" target="_blank" rel="noopener">Terms of Service</a>
+          <a href="/refunds/" target="_blank" rel="noopener">Refund Policy</a>
+          <a href="/contact/" target="_blank" rel="noopener">Contact Support</a>
           <a id="adminConsoleLink" class="admin-console-link" href="./admin.html" hidden>Admin Console</a>
         </nav>
       </div>

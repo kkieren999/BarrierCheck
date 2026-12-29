@@ -25,6 +25,26 @@ Edit the JSON in `rules/qld-pool-safety-2024.json` and bump its version when cha
 | 17–19 | Details records property scope, approvals and other pools. Safety records outcome reasons, urgent council action, official references and follow-up. Confirm public holidays and local dates manually. Reminders are shown in the app. They do not send notices or issue Form 23 or Form 26. |
 | 20 | Open Records on a saved job for private attachments and export. The final print action stores a versioned guide and checklist. Confirm an independent archive before deletion. The acknowledgement does not impose a server-side retention lock. |
 
+## Review workflow update
+
+Review Summary links to the relevant saved record and visible control, expanding
+collapsed groups. Counts describe applicable assessment and consistency checks,
+not the compliance result; a recorded Fail counts as an assessed check.
+A missing CPR sign remains a failure, with subsidiary questions hidden and
+excluded from findings. Previously recorded answers, evidence and archived
+reports are retained. If the inspector changes the sign from absent/unanswered
+to present, its attributes require a fresh assessment. Other branch-specific
+questions retain substantive prior entries for explicit review rather than
+silently discarding evidence. The stored inspection schema and rule-bank content
+are unchanged. A saved job is revalidated when opened; no bulk migration occurs.
+
+Run the synthetic Chrome review regression with `node .github/review-mobile.cjs`
+from the repository root (Google Chrome required). It runs without Firebase
+credentials or requests, tests 320/390/768/1200 px embedded viewports, and
+checks links to a second gate, restored CPR answers, visibility and progress.
+The Pages workflow now requires the rule-bank, regression and browser checks
+before deployment.
+
 ## Release checks
 
 1. Review the adopted editions of AS 1926.1 and AS 1926.2, including the applicable amendments and Queensland modifications, with a licensed Queensland inspector. Test any approved exceptions separately. Recording an approval cannot cancel a measured failure automatically.

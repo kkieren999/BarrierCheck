@@ -52,151 +52,166 @@
 
   // This check also applies to saved inspections, without consulting whichever
   // job happens to be open. Never rely on stale hidden values or auto-set N/A.
-  window.qldPhysicalGaps = function (data, section) {
+  window.qldPhysicalReviewVersion = 1;
+  window.qldPhysicalGaps = function (data, section, emit) {
     const gaps = [];
     const fields = data.fields || {};
     const layout = parse(fields.barrierLayoutConfig);
     const cfg = parse(fields.barrierQuestionConfig);
-    const runs = layout.fences || [];
+    const runs = Array.isArray(layout.fences) ? layout.fences : [];
+    const gateRuns = Array.isArray(layout.gates) ? layout.gates : [];
     const fenceFields = sections(data, "fenceSections");
     const ncz = sections(data, "climbabilitySections");
     const meta = index => (cfg.fences || {})[(runs[index] || {}).id] || {};
-    const require = (ok, label, message) => {
+    let context;
+    const scope = (tab, collection, index) => { context = {tab, collection, index}; };
+    const require = (ok, label, message, fields = []) => {
       if (!ok) gaps.push(label + " — " + message);
+      if (emit) emit({...context, ok: !!ok, label, message, fields});
     };
     const assess = (f, keys) => keys.split(" ").every(key => assessed(f[key]));
-    function opening(label, observed, size) {
+    function opening(label, observed, size, controller, measure) {
       require(measured(size) && (observed === "Yes" ? Number(size) > 0 : observed === "No" && Number(size) === 0),
-        label, "Confirm whether there is an opening and record its largest clearance in mm.");
+        label, "Confirm whether there is an opening and record its largest clearance in mm.", [!yesNo(observed) || (observed === "No" && Number(size) !== 0) ? controller : measure, controller]);
     }
 
     if (!section || section === "barrier") {
       fenceFields.forEach((f, i) => {
+        scope("barrier", "fenceSections", i);
         const label = "Fence " + (i + 1);
         const material = meta(i).materialType || f.fenceType;
         require((!meta(i).materialType || material === f.fenceType) &&
           (!meta(i).finishSafe || meta(i).finishSafe === f.fenceMaterialFinishSafe),
-          label, "Confirm the saved material and finish match the overview.");
-        require(measured(f.fenceHeight), label, "Measure the effective height on the NCZ side.");
-        opening(label, meta(i).groundOpeningObserved, f.fenceGroundClearance);
+          label, "Confirm the saved material and finish match the overview.", ["@materialType", "@finishSafe"]);
+        require(measured(f.fenceHeight), label, "Measure the effective height on the NCZ side.", ["fenceHeight"]);
+        opening(label, meta(i).groundOpeningObserved, f.fenceGroundClearance, "@groundOpeningObserved", "fenceGroundClearance");
         if (apertures(material)) {
-          require(measured(f.fenceApertureSize) && Number(f.fenceApertureSize) > 0, label, "Measure the largest opening.");
-          if (mesh(material)) require(assessed(f.fenceMeshRestraints), label, "Assess top and bottom mesh restraints.");
+          require(measured(f.fenceApertureSize) && Number(f.fenceApertureSize) > 0, label, "Measure the largest opening.", ["fenceApertureSize"]);
+          if (mesh(material)) require(assessed(f.fenceMeshRestraints), label, "Assess top and bottom mesh restraints.", ["fenceMeshRestraints"]);
         } else if (clean(f.fenceApertureSize)) {
-          gaps.push(label + " — Review the recorded aperture or correct the selected material.");
+          require(false, label, "Review the recorded aperture or correct the selected material.", ["fenceApertureSize", "@materialType"]);
         }
       });
 
       const linked = new Set();
       sections(data, "boundarySections").forEach((f, i) => {
+        scope("barrier", "boundarySections", i);
         const label = "Boundary " + (i + 1);
         const idx = runs.findIndex(r => r.role === "Boundary fence" && r.id === f.boundaryRunId);
         if (idx < 0 || linked.has(f.boundaryRunId)) {
-          gaps.push(label + " — Select a distinct run marked Boundary fence in Barrier Overview.");
+          require(false, label, "Select a distinct run marked Boundary fence in Barrier Overview.", ["@boundaryRunId", "#streamlineFenceEditors"]);
           return;
         }
         linked.add(f.boundaryRunId);
         const run = fenceFields[idx] || {};
         require(measured(f.boundaryFenceHeight) && Number(f.boundaryFenceHeight) === Number(run.fenceHeight),
-          label, "Confirm the effective height of the linked run.");
-        require(assessed(f.boundaryCompliant), label, "Assess boundary compliance.");
+          label, "Confirm the effective height of the linked run.", ["@boundaryRunId", "boundaryFenceHeight"]);
+        require(assessed(f.boundaryCompliant), label, "Assess boundary compliance.", ["boundaryCompliant"]);
         if ((ncz[idx] || {}).nczSideOfBarrier === outside && !(ncz[idx] || {}).nczMeshException) {
-          require(assessed(f.boundaryNeighbourSideClear), label, "Assess the outside of this boundary fence.");
+          require(assessed(f.boundaryNeighbourSideClear), label, "Assess the outside of this boundary fence.", ["boundaryNeighbourSideClear"]);
         }
       });
       runs.forEach((r, i) => {
-        if (r.role === "Boundary fence") require(linked.has(r.id), "Fence " + (i + 1), "Link a boundary check to this run.");
+        if (r.role === "Boundary fence") {
+          scope("barrier", "fenceSections", i);
+          require(linked.has(r.id), "Fence " + (i + 1), "Link a boundary check to this run.", ["#addBoundarySectionBtn"]);
+        }
       });
 
       sections(data, "waterBarrierSections").forEach((f, i) => {
+        scope("barrier", "waterBarrierSections", i);
         const label = "Water barrier " + (i + 1);
-        require(measured(f.waterBarrierDepth) && measured(f.waterBarrierWidth), label, "Measure minimum continuous depth and width.");
-        require(assess(f, "waterBarrierContinuous waterBarrierProtected waterBarrierCompliant"), label, "Assess permanence, access over and under water, and compliance.");
+        require(measured(f.waterBarrierDepth) && measured(f.waterBarrierWidth), label, "Measure minimum continuous depth and width.", ["waterBarrierDepth", "waterBarrierWidth"]);
+        require(assess(f, "waterBarrierContinuous waterBarrierProtected waterBarrierCompliant"), label, "Assess permanence, access over and under water, and compliance.", ["waterBarrierContinuous", "waterBarrierProtected", "waterBarrierCompliant"]);
         require(assessed(f.waterBarrierIntersections) || (f.waterBarrierIntersections === "N/A" && clean(f.waterBarrierComments)),
-          label, "Check 900 mm intersections and holds or explain why there is no intersection in comments.");
+          label, "Check 900 mm intersections and holds or explain why there is no intersection in comments.", ["waterBarrierIntersections", "waterBarrierComments"]);
       });
 
       sections(data, "specialPoolFeatureSections").forEach((f, i) => {
+        scope("barrier", "specialPoolFeatureSections", i);
         const label = "Special feature " + (i + 1);
         if (wet(f.specialPoolFeatureType)) {
-          require(yesNo(f.holdingTank300mmOrDeeper), label, "Check holding tank depth against 300 mm.");
-          if (f.holdingTank300mmOrDeeper === "Yes") require(assessed(f.holdingTankBarrier), label, "Assess the holding tank barrier.");
-          if (f.holdingTank300mmOrDeeper === "No") require(assessed(f.holdingTankSide), label, "Check protection of the pool side above the shallow tank.");
+          require(yesNo(f.holdingTank300mmOrDeeper), label, "Check holding tank depth against 300 mm.", ["holdingTank300mmOrDeeper"]);
+          if (f.holdingTank300mmOrDeeper === "Yes") require(assessed(f.holdingTankBarrier), label, "Assess the holding tank barrier.", ["holdingTankBarrier"]);
+          if (f.holdingTank300mmOrDeeper === "No") require(assessed(f.holdingTankSide), label, "Check protection of the pool side above the shallow tank.", ["holdingTankSide"]);
         } else if (f.specialBarrierPath === "Pool wall") {
           require(assess(f, "poolWallUsedAsBarrier poolWallHeightCompliant designatedAccessCompliant") &&
-            (assessed(f.ladderAccessSecured) || f.ladderAccessSecured === "N/A"), label, "Verify the wall and designated access enclosure with a gate, even without a ladder.");
+            (assessed(f.ladderAccessSecured) || f.ladderAccessSecured === "N/A"), label, "Verify the wall and designated access enclosure with a gate, even without a ladder.", ["poolWallUsedAsBarrier", "poolWallHeightCompliant", "designatedAccessCompliant", "ladderAccessSecured"]);
         } else {
-          require(f.specialBarrierPath === "Separate pool barrier" && assessed(f.separatePoolBarrier), label, "Identify and assess the barrier used.");
+          require(f.specialBarrierPath === "Separate pool barrier" && assessed(f.separatePoolBarrier), label, "Identify and assess the barrier used.", ["specialBarrierPath", "separatePoolBarrier"]);
         }
-        require(assessed(f.pumpFilterClimbableAccess) || f.pumpFilterClimbableAccess === "N/A", label, "Check equipment for climbing access.");
+        require(assessed(f.pumpFilterClimbableAccess) || f.pumpFilterClimbableAccess === "N/A", label, "Check equipment for climbing access.", ["pumpFilterClimbableAccess"]);
       });
     }
 
     if (!section || section === "climbability") {
       ncz.forEach((f, i) => {
+        scope("climbability", "climbabilitySections", i);
         const label = "NCZ " + (i + 1);
         const fence = fenceFields[i] || {};
         const h = Number(fence.fenceHeight);
         const side = f.nczSideOfBarrier;
         require((side === outside || (side === inside && h >= 1800)) && assessed(f.nczCorrectSide),
-          label, "Select and verify the NCZ side for the measured height.");
-        if (clean(f.nczDistance)) require(measured(f.nczDistance), label, "Enter a non-negative distance.");
+          label, "Select and verify the NCZ side for the measured height.", ["nczSideOfBarrier", "nczCorrectSide", "fenceHeight"]);
+        if (clean(f.nczDistance)) require(measured(f.nczDistance), label, "Enter a non-negative distance.", ["nczDistance"]);
         if (f.nczMeshException) {
           const minHeight = { "2400 mm or higher": 2400, "1800 mm plus figure 17(b) cranked top": 1800 }[f.nczMeshException];
           require(apertures(fence.fenceType) && h >= minHeight && !!clean(f.nczExceptionBasis),
-            label, "Verify material, height and evidence for the selected item 12 exception.");
+            label, "Verify material, height and evidence for the selected item 12 exception.", ["nczMeshException", "nczExceptionBasis"]);
           return;
         }
         require(assess(f, "ncz900Provided nczNoHandholdsFootholds nczProjectionsIndentationsCompliant effectiveBarrierHeightMaintained nczCompliant"),
-          label, "Assess the full NCZ, usable holds and effective barrier height.");
+          label, "Assess the full NCZ, usable holds and effective barrier height.", ["ncz900Provided", "nczNoHandholdsFootholds", "nczProjectionsIndentationsCompliant", "effectiveBarrierHeightMaintained", "nczCompliant"]);
         if (side === outside) {
           require(f.additionalClearAreaRequired === "Yes" && assessed(f.additionalClearAreaMaintained) && assessed(f.nczEnds),
-            label, "Assess the outside clear area, ends and intersections.");
+            label, "Assess the outside clear area, ends and intersections.", ["additionalClearAreaMaintained", "nczEnds"]);
         } else if (side === inside) {
-          require(assessed(f.nczInsideIntersection), label, "Check the inside zone and any intersecting barrier.");
+          require(assessed(f.nczInsideIntersection), label, "Check the inside zone and any intersecting barrier.", ["nczInsideIntersection"]);
         }
         require(yesNo(f.nczHorizontalSurface) && (f.nczHorizontalSurface !== "Yes" || assessed(f.nczHorizontalUnusable)),
-          label, "Assess horizontal surfaces and any usable holds.");
+          label, "Assess horizontal surfaces and any usable holds.", ["nczHorizontalSurface", "nczHorizontalUnusable"]);
       });
     }
 
     if (!section || section === "gate" || section === "gates") {
       sections(data, "gateSections").forEach((f, i) => {
+        scope("gate", "gateSections", i);
         const label = "Gate " + (i + 1);
-        const gate = (layout.gates || [])[i] || {};
+        const gate = gateRuns[i] || {};
         const gateMeta = (cfg.gates || {})[gate.id] || {};
-        opening(label, gateMeta.gapObserved, f.gateGapUnder);
+        opening(label, gateMeta.gapObserved, f.gateGapUnder, "@gapObserved", "gateGapUnder");
         require(assess(f, "gateSwingsAway gateSelfClosing gateSelfLatching gateClosesFromAnyPosition gateLatchPreventsReopening gateFullArc gateTestArc gateGapUnderCompliant gateLatchHeightCompliant gateLatchReachThroughGaps gateHardwareSecure"),
-          label, "Assess gate operation and hardware, including the test resting on the latch.");
-        if (f.gateType === "Double leaf gate") require(assessed(f.gateDoubleLeaf), label, "Verify the fixed leaf or centre post and independent operation.");
-        require(measured(f.gateLatchHeight), label, "Measure the underside of the release.");
+          label, "Assess gate operation and hardware, including the test resting on the latch.", ["gateSwingsAway", "gateSelfClosing", "gateSelfLatching", "gateClosesFromAnyPosition", "gateLatchPreventsReopening", "gateFullArc", "gateTestArc", "gateGapUnderCompliant", "gateLatchHeightCompliant", "gateLatchReachThroughGaps", "gateHardwareSecure"]);
+        if (f.gateType === "Double leaf gate") require(assessed(f.gateDoubleLeaf), label, "Verify the fixed leaf or centre post and independent operation.", ["gateDoubleLeaf"]);
+        require(measured(f.gateLatchHeight), label, "Measure the underside of the release.", ["gateLatchHeight"]);
         if (f.gateLatchPath === "Shielded release") {
           require(assess(f, "gateLatchInside gateLatchReach gateLatchShielded") &&
             measured(f.gateLatchDrop) && measured(f.gateLatchShieldGap) && clean(f.gateLatchBasis),
-          label, "Record release location, reach, drop, shield and supporting measurements.");
+          label, "Record release location, reach, drop, shield and supporting measurements.", ["gateLatchInside", "gateLatchReach", "gateLatchShielded", "gateLatchDrop", "gateLatchShieldGap", "gateLatchBasis"]);
         } else {
           require(f.gateLatchPath === "Height" && yesNo(f.gateLowerRail) &&
-            (f.gateLowerRail === "No" || measured(f.gateLatchRailHeight)), label, "Choose a latch arrangement and check height above any lower rail.");
+            (f.gateLowerRail === "No" || measured(f.gateLatchRailHeight)), label, "Choose a latch arrangement and check height above any lower rail.", ["gateLatchPath", "gateLowerRail", "gateLatchRailHeight"]);
         }
         ["gateLatchDrop", "gateLatchShieldGap", "gateLatchRailHeight"].forEach(key => {
-          if (clean(f[key])) require(measured(f[key]), label, "Review invalid latch measurements.");
+          if (clean(f[key])) require(measured(f[key]), label, "Review invalid latch measurements.", [key]);
         });
       });
     }
 
     if (!section || section === "safety") {
       sections(data, "temporaryFenceSections").forEach((f, i) => {
+        scope("safety", "temporaryFenceSections", i);
         if (f.temporaryFencingPresent !== "Pass") return;
         const label = "Temporary fence " + (i + 1);
         require(clean(f.temporaryBasis) && clean(f.temporaryPath) && assessed(f.temporaryApprovalValid) && assessed(f.temporaryFenceSecure),
-          label, "Check the work, current approval or notice, and temporary fence safety.");
+          label, "Check the work, current approval or notice, and temporary fence safety.", ["temporaryBasis", "temporaryPath", "temporaryApprovalValid", "temporaryFenceSecure"]);
         if (f.temporaryApprovalValid !== "Pass") return;
         const start = f.temporaryPeriodStart;
         const end = f.temporaryPeriodEnd;
         const inspection = fields.inspectionDate;
         require(validDate(start) && validDate(end) && validDate(inspection) &&
           start <= inspection && inspection <= end && end <= threeMonthsFrom(start),
-        label, "Confirm a current approval period of no more than three months.");
+        label, "Confirm a current approval period of no more than three months.", ["temporaryPeriodStart", "temporaryPeriodEnd"]);
       });
     }
     return gaps;
@@ -266,13 +281,22 @@
       double: get("gateType") === "Double leaf gate",
       highLatch: get("gateLatchPath") === "Height",
       rail: get("gateLatchPath") === "Height" && get("gateLowerRail") === "Yes",
-      shield: shield
+      shield: shield,
+      windowRestricted: get("barrierWindowMethod") === "Restricted opening",
+      windowScreen: get("barrierWindowMethod") === "Fixed screen or bars",
+      indoorDoor: get("barrierDoorRoute") === "Indoor child-resistant doorset",
+      doorFireExit: get("barrierDoorRoute") !== "Wall without opening"
     };
     card.querySelectorAll("[data-qld-if]").forEach(label => {
       const control = label.querySelector("[data-save]");
-      // Leave stale entries visible until explicitly reviewed or cleared.
-      label.classList.toggle("bcq-not-applicable", !conditions[label.dataset.qldIf] &&
-        (!control || !control.value || control.value === "N/A"));
+      // Preserve substantive stale evidence/failed checks for explicit review
+      // instead of silently losing a previously recorded defect. Other old
+      // non-defect selections remain stored but are hidden while irrelevant.
+      const active = !!conditions[label.dataset.qldIf];
+      const prior = control && control.value;
+      const showStale = !!prior && !["N/A", "Pass", "Yes", "No"].includes(prior);
+      label.classList.toggle("bcq-not-applicable", !active && !showStale);
+      label.classList.toggle("qld-stale-review", !active && showStale);
     });
     if (window.updateComplianceUI) window.updateComplianceUI(card);
   }
