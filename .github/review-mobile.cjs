@@ -122,6 +122,11 @@ window.addEventListener("load", async () => {
     third.fields.barrierQuestionConfig=JSON.stringify(cfg);
     third.fenceSections[0].fields={fenceType:"Timber",fenceHeight:"1250",fenceGroundClearance:"145",fenceGaps:"Fail",fenceProjectionsCompliant:"Fail",fenceMaterialFinishSafe:"Pass",fenceComments:"Ground gap and rail"};
     third.climbabilitySections[0].fields={nczSideOfBarrier:"Outside pool area",nczNoHandholdsFootholds:"Fail",nczProjectionsIndentationsCompliant:"Fail",ncz900Provided:"Fail",nczCompliant:"Fail",nczComments:"Rail foothold"};
+    // Local fixture photos: same actual fence image is shared by its cards;
+    // the NCZ image is distinct even though both refer to the same fence run.
+    const pixel="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+    third.fenceSections[0].photos=[{url:pixel,recordId:"fence-record"}];
+    third.climbabilitySections[0].photos=[{url:pixel,recordId:"ncz-record"}];
     third.otherPoolSections=[];
     expect(loadInspectionIntoForm(third), "opens saved report fixture");
     await wait();
@@ -146,14 +151,89 @@ window.addEventListener("load", async () => {
     expect(cards()[0]===first && edited.textContent==="Custom repair note for this gap","split retains other edits");
     expect(report.dataset.outcome==="Draft","split cannot change draft decision");
     expect(JSON.stringify(gatherInspectionData().findings)===JSON.stringify(originalData.findings),"split did not change recorded checks");
+    const mergeBar=get(".bc2-merge-bar",report);
+    const select=article=>get(".bc2-merge-select",article).click();
+    const mergeButton=get(".bc2-merge-apply",report);
+    select(cards()[1]);
+    expect(!mergeBar.hidden && mergeButton.disabled,"one selected cannot merge");
+    get(".bc2-merge-clear",report).click();
+    expect(mergeBar.hidden && !all(".bc2-merge-select").some(el=>el.checked),"clear selection");
+    const sourceOne=cards()[1], sourceTwo=cards()[2];
+    get(".bc2-options li",sourceOne).textContent="Shared site-specific repair";
+    get(".bc2-options li",sourceTwo).textContent="Shared site-specific repair";
+    select(sourceOne);select(sourceTwo);
+    expect(!mergeButton.disabled && get(".bc2-merge-count",report).textContent==="2 selected","two selected can merge");
+    expect(mergeBar.getBoundingClientRect().right<=innerWidth && mergeBar.getBoundingClientRect().left>=0,"merge bar fits width");
+    mergeButton.click();
+    expect(cards().length===5,"two split checks merge into one");
+    let merged=get(".bc2-merged-finding",report);
+    expect(merged && cards()[0]===first && edited.textContent==="Custom repair note for this gap","unrelated edited card preserved");
+    expect(get(".bc2-finding-head strong",merged).isContentEditable,"merged heading editable");
+    expect(Array.from(merged.querySelectorAll(".bc2-options li")).filter(el=>el.textContent==="Shared site-specific repair").length===1,"duplicate edited suggestions combined");
+    expect(merged.querySelectorAll(".bc2-evidence img").length===2,"both selected components' evidence retained");
+    expect(merged.textContent.includes("Ground gap and rail") && merged.textContent.includes("Rail foothold"),"both source notes retained");
+    get(".bc2-finding-head strong",merged).textContent="Rear fence rail foothold";
+    // Preserve an explicit exclusion when merging this already merged card with
+    // three remaining NCZ checks. Other NCZ copies still appear exactly once.
+    const fenceImage=Array.from(merged.querySelectorAll(".bc2-evidence img")).find(img=>img.alt.startsWith("IMG-F"));
+    expect(fenceImage,"merged fence photo found");
+    get(".bc2-photo-exclude",fenceImage.closest("figure")).click();
+    cards().slice(1).forEach(select);
+    mergeButton.click();
+    expect(cards().length===2,"merged card can be merged again with multiple others");
+    merged=get(".bc2-merged-finding",report);
+    expect(merged.textContent.includes("Rear fence rail foothold") && merged.textContent.includes("Shared site-specific repair"),"merged title and edited fix retained");
+    expect(merged.querySelectorAll(".bc2-evidence img").length===1 && get(".bc2-evidence img",merged).alt.startsWith("IMG-NCZ"),"duplicate photos removed; excluded fence image remains excluded");
+    expect(get(".bc2-summary strong",report).textContent==="2" && report.dataset.outcome==="Draft","merged totals correct and draft unchanged");
+    expect(JSON.stringify(gatherInspectionData().findings)===JSON.stringify(originalData.findings),"merge did not change recorded failures");
+    expect(JSON.stringify(gatherInspectionData().fenceSections)===JSON.stringify(originalData.fenceSections),"merge did not change original measurements/photos");
+    expect(report.scrollWidth<=report.clientWidth+1,"merged report fits width");
+    get(".bc2-unmerge",merged).click();
+    expect(cards().length===6,"separate merged cards restores the five original checks");
+    expect(cards().includes(sourceOne) && cards().includes(sourceTwo),"original edited cards restored");
+    expect(get(".bc2-options li",sourceOne).textContent==="Shared site-specific repair" && sourceOne.querySelectorAll(".bc2-evidence img").length===1,"original edit and photo restored");
+    expect(!get(".bc2-merged-finding",report) && mergeBar.hidden,"merge state cleared");
     get("#bc2EditorBar .bc2-reset").click();
     expect(cards().length===2,"reset restores grouping");
     expect(!get("#customerReportV2Root").textContent.includes("Custom repair note"),"reset discards preview edits as expected");
+    // A user can merge two automatically grouped cards too. The merged
+    // card cannot erase the seven recorded checks or the gap measurement.
+    cards().forEach(select);
+    get(".bc2-merge-apply",get("#customerReportV2Root")).click();
+    expect(cards().length===1 && cards()[0].textContent.includes("145 mm (maximum 100 mm)"),"merge auto groups into one; measurement retained");
+    expect(get(".bc2-merge-choice",cards()[0]).hidden && get(".bc2-unmerge",cards()[0]),"sole merged card offers separate, not merge");
+    get(".bc2-unmerge",cards()[0]).click();
+    expect(cards().length===2,"one merged card separates");
     get("#bc2EditorBar .bc2-close").click();
     expect(!get("#customerReportV2Root") && currentTab==="home","close returns to existing inspection list");
     expect(loadInspectionIntoForm(third),"reopen original saved report");
     expect(get('[data-record-id=fence-record] [name=fenceGroundClearance]').value==="145","saved inspection measurement retained on reopen");
     expect(gatherInspectionData().findings.filter(f=>f.status==="fail").length===7,"saved checklist still has seven failures");
+    // Simulate the decision boundary of a finalised Fail using the real
+    // preview/print flow, with all archive writes and browser printing stubbed.
+    // No synthetic record is ever saved to production.
+    set(get('[name=overallInspectionResult]'),"Fail");
+    const actualDecision=window.qldDecision;
+    window.qldDecision=(...args)=>({...actualDecision(...args),canFinalize:true,canPass:false,gaps:[]});
+    let savedSnapshot=null, printedOutcome=null;
+    window.archiveReportSnapshot=async (id,snapshot)=>{expect(id===third.id,"archive uses correct job");savedSnapshot=snapshot;};
+    window.print=()=>{window.dispatchEvent(new Event("beforeprint"));printedOutcome=get("#customerReportV2Root").dataset.outcome;window.dispatchEvent(new Event("afterprint"));};
+    window.enterDownloadMode();
+    expect(get("#customerReportV2Root").dataset.outcome==="Fail","mock finalisation boundary starts as Fail");
+    cards().forEach(select);
+    get(".bc2-merge-apply",get("#customerReportV2Root")).click();
+    expect(cards().length===1 && get("#customerReportV2Root").dataset.outcome==="Fail","manual merge leaves final Fail unchanged");
+    get(".bc2-finding-head strong",cards()[0]).textContent="Inspector combined repairs";
+    get("#bc2EditorBar .bc2-print").click();
+    await wait();
+    expect(savedSnapshot && savedSnapshot.outcome==="Fail" && printedOutcome==="Fail","merged final report validated before archive/print");
+    const saved=new DOMParser().parseFromString(savedSnapshot.html,"text/html");
+    expect(saved.querySelectorAll(".bc2-finding").length===1,"snapshot contains one merged card");
+    expect(saved.body.textContent.includes("Inspector combined repairs") && saved.body.textContent.includes("145 mm (maximum 100 mm)"),"archived report retains merged title and original measurement");
+    expect(saved.querySelectorAll(".bc2-evidence img").length===2,"archived report retains both distinct evidence references");
+    expect(!saved.querySelector(".bc2-merge-controls,.bc2-merge-bar,input,button,[contenteditable]"),"no merge selection or editing controls in archived HTML");
+    window.qldDecision=actualDecision;
+    get("#bc2EditorBar .bc2-close").click();
     result("PASSED");
   } catch (error) { result(error.stack || error.message); }
 });
@@ -180,6 +260,6 @@ try {
     ],{encoding:"utf8",maxBuffer:6000000,timeout:40000,stdio:["ignore","pipe","ignore"]});
     const result=output.match(/<output id="smoke">([\s\S]*?)<\/output>/)?.[1];
     if(result!=="PASSED") throw Error("Inspection review smoke test at "+width+"px: "+result);
-    console.log("Review links, restored answers, smart report grouping/split and mobile layout OK at "+width+"px");
+    console.log("Review links, restored answers, smart report grouping/merge/split and mobile layout OK at "+width+"px");
   }
 } finally {fs.rmSync(root,{recursive:true,force:true,maxRetries:3});}

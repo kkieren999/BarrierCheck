@@ -29,7 +29,7 @@ function harness() {
   // Expose private helpers only in this isolated test realm.
   const js = read('customer-report-v2.js');
   vm.runInContext(js.slice(0, js.lastIndexOf('})();')) +
-    'Object.assign(window,{buildPhotoRegistry, reportOutcome, reportHeader, renderFindings, renderFollowUps, groupClientFindings, linkedFenceScopes, filterClientFindings, inspectionState, printReport, validatePreview});})();', ctx);
+    'Object.assign(window,{buildPhotoRegistry, reportOutcome, reportHeader, renderFindings, renderFindingGroup, renderFollowUps, groupClientFindings, applyReportMerges, linkedFenceScopes, filterClientFindings, inspectionState, printReport, validatePreview});})();', ctx);
 
   function addCard(id, title, area, values, section = 'gateItem') {
     const card = {
@@ -310,4 +310,101 @@ test('different CPR signs and independent gate defects remain separate', () => {
   assert.deepEqual(Array.from(groups,g=>g.findings.length),[1,2,3,2]);
   assert.match(content,/300 × 300 mm/);
   assert.match(content,/120 mm \(maximum 100 mm\)/);
+});
+
+test('manual merge preserves the exact partition, all original notes, measurements and evidence', () => {
+  const {ctx, render, data, addCard} = rearFixture();
+  addCard('independent','Side Gate','gate-1',{gateSelfClosing:'Fail'});
+  const {all, groups} = render(data);
+  const photos = ctx.buildPhotoRegistry();
+  const merged = ctx.applyReportMerges(groups, [[groups[0].key,groups[1].key]]);
+  assert.equal(merged.length,2);
+  assert.equal(merged[0].findings.length,7);
+  assert.equal(merged[1],groups[2]);
+  assert.deepEqual(Array.from(merged.flatMap(g=>g.findings).map(f=>f.__reportIndex).sort((a,b)=>a-b)), Array.from({length:all.length},(_,i)=>i));
+  const html=ctx.renderFindingGroup(merged[0],0,photos);
+  assert.match(html,/145 mm \(maximum 100 mm\)/);
+  assert.match(html,/treated-timber plinth/);
+  assert.match(html,/angled timber wedge/);
+  assert.match(html,/Note rear-fence/);
+  assert.match(html,/Note rear-ncz/);
+  assert.match(html,/QDC MP 3.4/);
+  assert.equal((html.match(/photo-rear-fence.jpg/g)||[]).length,1);
+  assert.equal((html.match(/photo-rear-ncz.jpg/g)||[]).length,1);
+  assert.doesNotMatch(html,/photo-independent.jpg|Note independent/);
+  assert.match(html,/Separate merged cards/);
+  assert.ok(all.every(f=>!('__reportIndex' in f)));
+});
+
+test('a merged card retains exact original check membership and rejects invalid partitions', () => {
+  const {ctx, render, data} = rearFixture();
+  const initial=render(data);
+  const base=render(data,[initial.groups[1].key]).groups;
+  const keys=Array.from(base,g=>g.key);
+  const multi=ctx.applyReportMerges(base,[[keys[3],keys[1],keys[2]],[keys[4],keys[5]]]);
+  assert.equal(multi.length,3);
+  assert.deepEqual(Array.from(multi.flatMap(g=>g.findings).map(f=>f.__reportIndex).sort((a,b)=>a-b)),[0,1,2,3,4,5,6]);
+  assert.equal(multi[0],base[0]);
+  assert.equal(ctx.applyReportMerges(base,[[keys[1],keys[1]]]),null);
+  assert.equal(ctx.applyReportMerges(base,[[keys[1],keys[2]],[keys[2],keys[3]]]),null);
+  assert.equal(ctx.applyReportMerges(base,[[keys[1],"old-card"]]),null);
+  assert.equal(ctx.applyReportMerges(base,[[keys[1]]]),null);
+  assert.equal(ctx.applyReportMerges(base,["not-a-set"]),null);
+  assert.equal(ctx.applyReportMerges(base,"not-an-array"),null);
+  assert.equal(ctx.applyReportMerges(base,[[keys[1],initial.groups[1].key]]),null);
+  // The input group objects stay intact after merging/unmerging.
+  assert.equal(base.length,6);
+  assert.deepEqual(Array.from(ctx.applyReportMerges(base,[]),g=>g.key),keys);
+});
+
+test('manual merge respects edited suggestions, deduplicates exact text and honors explicit image exclusions', () => {
+  const {ctx, render, data} = rearFixture();
+  const {groups}=render(data);
+  const merged=ctx.applyReportMerges(groups,[[groups[0].key,groups[1].key]])[0];
+  const photos=ctx.buildPhotoRegistry();
+  const html=ctx.renderFindingGroup(merged,0,photos,{
+    title:'Rear fence <combined>',
+    options:['Owner repair note','Owner repair note','Other & safe option'],
+    visiblePhotoCodes:[photos.find(p=>p.area==='climbability-1').code]
+  });
+  assert.match(html,/Rear fence &lt;combined&gt;/);
+  assert.equal((html.match(/Owner repair note/g)||[]).length,1);
+  assert.match(html,/Other &amp; safe option/);
+  assert.match(html,/145 mm \(maximum 100 mm\)/);
+  assert.doesNotMatch(html,/photo-rear-fence.jpg/);
+  assert.equal((html.match(/photo-rear-ncz.jpg/g)||[]).length,1);
+  assert.match(html,/Note rear-fence/);
+  assert.match(html,/Note rear-ncz/);
+});
+
+test('merge validation cannot change the compliance decision or accept a stale group', () => {
+  const {ctx,render,data}=rearFixture();
+  const {all,groups}=render(data);
+  data.id='merge-fixture';
+  data.findings=all;
+  data.fields.overallInspectionResult='Fail';
+  ctx.gatherInspectionData=()=>data;
+  ctx.qldDecision=()=>({canPass:false,canFinalize:true,failures:all,gaps:[]});
+  const mergeSets=[[groups[0].key,groups[1].key]];
+  const merged=ctx.applyReportMerges(groups,mergeSets);
+  const badge={};
+  let visibleKeys=Array.from(merged,g=>g.key);
+  const root={dataset:{},previewState:ctx.inspectionState(data),splitGroupKeys:[],mergeSets,
+    querySelector:sel=>sel==='.bc2-status'?badge:null,
+    querySelectorAll:()=>visibleKeys.map(key=>({getAttribute:()=>key}))};
+  assert.equal(ctx.validatePreview(root),data);
+  assert.equal(root.dataset.outcome,'Fail');
+  data.fields.overallInspectionResult='Pass';
+  root.previewState=ctx.inspectionState(data);
+  assert.equal(ctx.validatePreview(root),data);
+  assert.equal(root.dataset.outcome,'Draft');
+  data.fields.overallInspectionResult='Fail';
+  root.previewState=ctx.inspectionState(data);
+  visibleKeys=['stale-merged-key'];
+  assert.equal(ctx.validatePreview(root),null);
+  assert.equal(root.dataset.outcome,'Draft');
+  visibleKeys=Array.from(merged,g=>g.key);
+  root.mergeSets=[[groups[0].key,groups[0].key]];
+  assert.equal(ctx.validatePreview(root),null);
+  assert.equal(root.dataset.outcome,'Draft');
 });
