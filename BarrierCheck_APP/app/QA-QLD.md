@@ -70,3 +70,10 @@ before deployment.
 - No migration or change to inspection fields/records, rules, Firestore, or previously saved report snapshots. A regenerated guide uses the current report generator. Existing archived guides retain their stored HTML and styles.
 
 Guidance sources: Queensland Government pool safety tips and QBCC pool fence, inspection/certification, CPR sign and pool safety guidance (verified 2026-12-29). Specific site suitability remains the inspector's assessment.
+
+### Inspector-controlled report merge (2026-12-29)
+
+- Select two or more generated finding cards in the preview and choose **Merge selected**. Confirm the report summary/card numbering updates, the combined heading and suggested fixes are editable, and each source check, limit, source reference, inspector note and original evidence identity remains represented once.
+- Merge after splitting, merge multiple cards at once, or merge an already merged card with another. Card groups may be combined only within the same current preview, with exact known non-overlapping source keys; stale or overlapping partitions cannot be printed as final guides.
+- Verify that unrelated cards and their edits are untouched, exact duplicate repair suggestions and photographic references are removed, and a photo excluded from every selected card is not silently reintroduced. Separate merged cards to restore the original cards and their pre-merge edits/exclusions. Edits made only to the combined card reset on separation.
+- Selection and grouping are preview-only; Reset Preview or closing/reopening restores automatic grouping. Manually-added draft items remain independent. No compliance choices, saved inspection fields, photo records or prior snapshots are changed. Selection controls must be absent in print and saved report HTML.

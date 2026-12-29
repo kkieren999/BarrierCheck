@@ -3,7 +3,7 @@
 (function () {
   "use strict";
 
-  var REPORT_VERSION = "20261229.2";
+  var REPORT_VERSION = "20261229.3";
   var priorCloseDownloadMode = window.closeDownloadMode;
   var CLIENT_REPORT_HIDDEN_FINDING_IDS = [
     "overall-result-fail",
@@ -382,6 +382,46 @@
     return groups;
   }
 
+  // Apply an inspector's presentation-only grouping to the automatic
+  // partition (after any splits). A merge must cover whole, distinct cards
+  // from this preview, and can never drop or double-count a recorded check.
+  // Invalid, stale or overlapping keys fail closed at the print boundary.
+  function applyReportMerges(groups, mergeSets) {
+    if (mergeSets == null) return groups;
+    if (!Array.isArray(mergeSets)) return null;
+    var byKey = new Map(groups.map(function (group) { return [group.key, group]; }));
+    if (byKey.size !== groups.length) return null;
+    var used = new Set();
+    var merged = [];
+    for (var i = 0; i < mergeSets.length; i += 1) {
+      var keys = mergeSets[i];
+      if (!Array.isArray(keys) || keys.length < 2) return null;
+      var parts = [];
+      for (var j = 0; j < keys.length; j += 1) {
+        var key = keys[j];
+        if (typeof key !== "string" || !byKey.has(key) || used.has(key)) return null;
+        used.add(key);
+        parts.push(byKey.get(key));
+      }
+      parts.sort(function (a, b) { return a.order - b.order; });
+      var findings = [].concat.apply([], parts.map(function (part) { return part.findings; }));
+      findings.sort(function (a, b) { return a.__reportIndex - b.__reportIndex; });
+      merged.push({
+        key: "inspector-merge:" + findings.map(function (finding) { return finding.__reportIndex; }).join(","),
+        memberKeys: parts.map(function (part) { return part.key; }),
+        parts: parts,
+        findings: findings,
+        order: findings[0].__reportIndex
+      });
+    }
+    return groups.filter(function (group) { return !used.has(group.key); })
+      .concat(merged).sort(function (a, b) { return a.order - b.order; });
+  }
+
+  function previewGroups(data, splitKeys, mergeSets) {
+    return applyReportMerges(groupClientFindings(filterClientFindings(data.findings), linkedFenceScopes(data), splitKeys), mergeSets);
+  }
+
   function ruleDetails(finding) {
     if (finding.fieldName === "barrierDoorRoute") {
       return {
@@ -444,19 +484,16 @@
     return clean(finding.field).replace(/ *\(mm\)$/i, "") + " — " + value;
   }
 
-  function renderFindingGroup(group, index, photos) {
+  function findingPresentation(group) {
     var details = (group.findings || []).map(ruleDetails);
-    if (!details.length) return "";
+    if (!details.length) return null;
 
     var primary = details[0];
     var firstFinding = primary.finding;
     var item = clean(group.title || firstFinding.item || firstFinding.field || "Inspection issue");
     var scenario = group.scenario || null;
     var title = scenario ? scenarioText(scenario.title, item) : (primary.rule && primary.rule.customerTitle || item);
-    var subTitle = item !== clean(title) ? item : "";
-    var evidence = groupEvidence(group, photos);
-
-    var problemHtml = '<p>' + esc(scenario ? scenarioText(scenario.problem, item) : primary.problem) + '</p>';
+    var problem = scenario ? scenarioText(scenario.problem, item) : primary.problem;
 
     var whyItems = scenario
       ? [scenarioText(scenario.why, item)]
@@ -475,18 +512,60 @@
     var itemTypes = guidance ? [] : uniqueStrings([].concat.apply([], details.map(function (detail) { return detail.itemTypes || []; })));
     var notes = uniqueStrings(details.map(function (detail) { return detail.finding.inspectorNotes; }));
 
-    return '<article class="bc2-finding" data-report-group="' + esc(group.key) + '"' + (scenario ? ' data-report-scenario="' + esc(scenario.id) + '"' : '') + '>' +
+    return { details: details, item: item, title: title, problem: problem, why: whyItems,
+      requirements: requirementItems, sources: sourceItems, options: options, itemTypes: itemTypes, notes: notes };
+  }
+
+  function combinedTitle(titles) {
+    titles = uniqueStrings(titles);
+    var first = titles[0] || "Combined inspection issue";
+    return titles.length > 1 && !/ and related checks$/i.test(first) ? first + " and related checks" : first;
+  }
+
+  function renderFindingGroup(group, index, photos, edits) {
+    edits = edits || {};
+    var isMerged = Array.isArray(group.parts);
+    var parts = (isMerged ? group.parts : [group]).map(findingPresentation).filter(Boolean);
+    if (!parts.length) return "";
+    var details = (group.findings || []).map(ruleDetails);
+    var scenario = group.scenario || null;
+    var title = isMerged ? (clean(edits.title) || combinedTitle(parts.map(function (part) { return part.title; }))) : parts[0].title;
+    var subTitle = uniqueStrings(parts.map(function (part) { return part.item; })).filter(function (item) { return item !== clean(title); }).join("; ");
+    function combine(name) {
+      return uniqueStrings([].concat.apply([], parts.map(function (part) { return part[name] || []; })));
+    }
+    var problems = combine("problem");
+    var whyItems = combine("why");
+    var requirementItems = combine("requirements");
+    var sourceItems = combine("sources");
+    var options = isMerged && Array.isArray(edits.options) && uniqueStrings(edits.options).length
+      ? uniqueStrings(edits.options) : combine("options");
+    var itemTypes = combine("itemTypes");
+    var notes = isMerged ? uniqueStrings(details.map(function (detail) {
+      var finding = detail.finding;
+      return clean(finding.inspectorNotes) ? clean(finding.item || finding.field || "Inspection item") + ": " + clean(finding.inspectorNotes) : "";
+    })) : parts[0].notes;
+    var evidence = groupEvidence(group, photos);
+    if (isMerged && Array.isArray(edits.visiblePhotoCodes)) {
+      evidence = evidence.filter(function (photo) { return edits.visiblePhotoCodes.indexOf(photo.code) !== -1; });
+    }
+
+    return '<article class="bc2-finding' + (isMerged ? ' bc2-merged-finding' : '') + '" data-report-group="' + esc(group.key) + '"' + (scenario ? ' data-report-scenario="' + esc(scenario.id) + '"' : '') + '>' +
       '<div class="bc2-finding-head"><span>F' + String(index + 1).padStart(2, "0") + '</span><div><strong>' + esc(title) + '</strong>' + (subTitle ? '<small>' + esc(subTitle) + '</small>' : '') + '</div></div>' +
-      '<div class="bc2-block"><b>What needs attention</b>' + problemHtml +
+      '<div class="bc2-merge-controls"><label class="bc2-merge-choice"><input type="checkbox" class="bc2-merge-select"> Select to merge</label>' +
+        (isMerged ? '<button type="button" class="bc2-unmerge">Separate merged cards</button><span class="bc2-merged-note">Edit the merged heading and fixes</span>' :
+          group.findings.length > 1 ? '<button type="button" class="bc2-split">Show these checks separately</button>' : '') + '</div>' +
+      '<div class="bc2-block"><b>What needs attention</b>' +
+        (problems.length === 1 ? '<p>' + esc(problems[0]) + '</p>' : listHtml(problems)) +
         '<p class="bc2-small">' + esc(whyItems.join(" ")) + '</p></div>' +
       '<div class="bc2-block bc2-options"><b>Suggested fixes</b>' + listHtml(options) + '</div>' +
       '<div class="bc2-block bc2-technical"><b>Recorded checks and requirements</b>' + listHtml(details.map(function (detail) {
-          var prefix = group.title && /^structure:climbabilityItem:/.test(detail.finding.reportGroupKey) ? "NCZ: " : "";
+          var prefix = isMerged ? clean(detail.finding.item || detail.finding.field || "Inspection item") + ": " :
+            group.title && /^structure:climbabilityItem:/.test(detail.finding.reportGroupKey) ? "NCZ: " : "";
           return prefix + checkText(detail);
         })) +
         '<p class="bc2-related-label">Requirement</p>' + (requirementItems.length === 1 ? '<p>' + esc(requirementItems[0]) + '</p>' : listHtml(requirementItems)) +
         '<p class="bc2-source"><strong>Source:</strong> ' + esc(sourceItems.join("; ")) + '</p></div>' +
-      (group.findings.length > 1 ? '<div class="bc2-split-row"><button type="button" class="bc2-split">Show these checks separately</button></div>' : '') +
       (itemTypes.length ? '<div class="bc2-block bc2-items"><b>Examples of repair/component types that may be suitable</b>' + listHtml(itemTypes) + '<p class="bc2-small">These are generic examples only, not product approvals or guarantees of compliance.</p></div>' : '') +
       (notes.length ? '<div class="bc2-block"><b>Inspector notes</b>' + (notes.length === 1 ? '<p>' + esc(notes[0]) + '</p>' : listHtml(notes)) + '</div>' : '') +
       renderInlineEvidence(evidence) +
@@ -502,6 +581,7 @@
       '<p class="bc2-findings-empty"' + (groups.length ? ' hidden' : '') + '>No failed checks recorded.</p>' +
       '<div class="bc2-findings-list">' + items + '</div>' +
       '<div class="bc2-add-finding-row"><button class="bc2-add-finding" type="button">+ Add draft item</button></div>' +
+      '<div class="bc2-merge-bar" hidden><span class="bc2-merge-count" aria-live="polite"></span><button type="button" class="bc2-merge-apply" disabled>Merge selected</button><button type="button" class="bc2-merge-clear">Clear</button></div>' +
     '</section>';
   }
 
@@ -575,12 +655,13 @@
       ".bc2-block{padding:2mm 2.7mm;border-bottom:1px solid #edf0f2}.bc2-block:last-child{border-bottom:0}.bc2-block>b{display:block;color:#29495d;font-size:7.8pt;margin-bottom:.7mm}.bc2-block p{margin:0}.bc2-block ul{margin:1mm 0 0 4mm;padding-left:4mm}.bc2-block li{margin:.6mm 0}.bc2-source{margin-top:1.2mm!important;color:#536773;font-size:7.7pt}.bc2-options{background:#f7fbfd}.bc2-items{background:#fbfcfd}.bc2-small{margin-top:1mm!important;color:#687780;font-size:7.2pt;font-style:italic}.bc2-evidence{background:#f8fafb}",
       ".bc2-guidance,.bc2-next,.bc2-source-note,.bc2-compliant{padding:2.5mm 3mm;border:1px solid #d8e4ea;background:#f8fbfc;break-inside:avoid}.bc2-guidance p,.bc2-next p,.bc2-source-note p,.bc2-compliant p{margin:1mm 0 0}.bc2-next ol{margin:1mm 0 0 5mm;padding-left:4mm}.bc2-next li{margin:.7mm 0}.bc2-source-note{font-size:7.4pt;color:#536570;margin:4mm 0}",
       ".bc2-inline-photo-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3mm;margin-top:1.5mm}.bc2-inline-photo-grid figure{margin:0;border:1px solid #d7e2e7;border-radius:2mm;padding:1.5mm;background:#fff;break-inside:avoid;position:relative}.bc2-inline-photo-grid img{width:100%;height:58mm;object-fit:contain;background:#f5f7f8}.bc2-inline-photo-grid figcaption{margin-top:1mm;font-size:7.2pt;color:#52636d}.bc2-photo-exclude{margin-top:1.5mm;border:1px solid #c9dbe3;background:#fff;color:#36596b;border-radius:5px;padding:1.2mm 2mm;font-size:7pt;cursor:pointer}",
+      ".bc2-merge-controls{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:1.2mm 2.7mm;border-bottom:1px solid #dce5ea;background:#f8fbfd;color:#36596b;font-size:8pt}.bc2-merge-controls:has(> .bc2-merge-choice[hidden]):not(:has(button)){display:none}.bc2-merge-choice{display:inline-flex;align-items:center;gap:5px;min-height:26px;cursor:pointer;font-weight:700}.bc2-merge-select{appearance:auto!important;width:17px!important;height:17px!important;margin:0!important;accent-color:#0b5d8f;cursor:pointer}.bc2-unmerge{border:1px solid #c9dbe3;background:#fff;color:#36596b;border-radius:5px;padding:1.2mm 2mm;font-size:8pt;cursor:pointer}.bc2-merged-note{color:#536773;font-size:7.5pt}.bc2-finding.bc2-selected{outline:2px solid #0d82d8;outline-offset:1px}.bc2-merged-finding .bc2-finding-head strong{overflow-wrap:anywhere}.bc2-merge-bar{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);z-index:1000002;display:flex;align-items:center;justify-content:center;gap:8px;max-width:calc(100vw - 16px);width:max-content;box-sizing:border-box;padding:8px 10px;background:#0b3553;color:#fff;border-radius:12px;box-shadow:0 6px 22px rgba(0,0,0,.22);font:13px/1.25 Arial,sans-serif}.bc2-merge-count{font-weight:700;white-space:nowrap}.bc2-merge-bar button{border:0;border-radius:8px;padding:8px 10px;font-weight:700;cursor:pointer;background:#fff;color:#073158}.bc2-merge-bar button:disabled{opacity:.55;cursor:default}.bc2-merge-bar .bc2-merge-clear{background:#dcedf6}.bc2-merge-bar[hidden]{display:none!important}@media screen and (max-width:400px){.bc2-merge-bar{gap:5px;padding:7px;font-size:12px}.bc2-merge-bar button{padding:8px 6px}}",
       ".bc2-split-row{padding:1.2mm 2.7mm;border-bottom:1px solid #edf0f2}.bc2-split{border:1px solid #c9dbe3;background:#fff;color:#36596b;border-radius:5px;padding:1.2mm 2mm;font-size:8pt;cursor:pointer}.bc2-technical{font-size:8pt}.bc2-technical ul{margin-top:.5mm}.bc2-related-label{margin-top:1.5mm!important;font-weight:700;color:#3d5664}.bc2-editable[contenteditable]{outline:1px dashed transparent;border-radius:2px;transition:outline-color .15s,background .15s}.bc2-editable[contenteditable]:hover{outline-color:#80b9d4;background:#f4fbff}.bc2-editable[contenteditable]:focus{outline:2px solid #0d82d8;background:#fff;box-shadow:0 0 0 2px rgba(13,130,216,.08)}",
       "#bc2EditorBar{position:fixed;z-index:1000002;left:50%;top:10px;transform:translateX(-50%);display:flex;align-items:center;gap:8px;max-width:calc(100vw - 20px);padding:8px 10px;background:#0b3553;color:#fff;border-radius:12px;box-shadow:0 6px 22px rgba(0,0,0,.22);font:13px/1.25 Arial,sans-serif}#bc2EditorBar .bc2-editor-note{font-weight:700;margin-right:6px;white-space:nowrap}#bc2EditorBar button{border:0;border-radius:8px;padding:8px 11px;font-weight:700;cursor:pointer}#bc2EditorBar .bc2-print{background:#fff;color:#073158}#bc2EditorBar .bc2-reset{background:#dcedf6;color:#073158}#bc2EditorBar .bc2-close{background:#ffe7e5;color:#8b201b}",
       "@media screen{body.customer-report-v2 #customerReportV2Root{box-shadow:0 0 30px rgba(0,0,0,.12);margin-top:64px;margin-bottom:70px}.download-close-btn{display:none!important}}",
       "@media screen and (max-width:760px){#bc2EditorBar{width:calc(100% - 20px);justify-content:center;gap:4px;top:4px;padding:5px}#bc2EditorBar .bc2-editor-note{display:none}#bc2EditorBar button{font-size:12px;padding:6px}body.customer-report-v2 #customerReportV2Root{padding:4mm;overflow-wrap:anywhere;margin-top:76px}}",
       "@media print{#customerReportV2Root:not([data-archived]) .bc2-status{display:none!important}#customerReportV2Root:not([data-archived]) .bc2-draft-info{display:block!important}#customerReportV2Root:not([data-archived]) .bc2-outcome::before{content:'Draft';font-weight:bold}}",
-      "@media print{@page{size:A4;margin:8mm 9mm}body.customer-report-v2 #customerReportV2Root{display:block!important;max-width:none!important;margin:0!important;padding:0!important}body.customer-report-v2>.app-shell,body.customer-report-v2 .download-close-btn,#bc2EditorBar,.bc2-photo-exclude,.bc2-finding-remove,.bc2-add-finding-row,.bc2-split-row{display:none!important}.bc2-editable[contenteditable]{outline:0!important;background:transparent!important;box-shadow:none!important}.bc2-finding{break-inside:auto}.bc2-finding-head,.bc2-block{break-inside:avoid}.bc2-inline-photo-grid img{height:56mm}}"
+      "@media print{@page{size:A4;margin:8mm 9mm}body.customer-report-v2 #customerReportV2Root{display:block!important;max-width:none!important;margin:0!important;padding:0!important}body.customer-report-v2>.app-shell,body.customer-report-v2 .download-close-btn,#bc2EditorBar,.bc2-photo-exclude,.bc2-finding-remove,.bc2-add-finding-row,.bc2-split-row,.bc2-merge-controls,.bc2-merge-bar{display:none!important}.bc2-finding.bc2-selected{outline:none!important}.bc2-editable[contenteditable]{outline:0!important;background:transparent!important;box-shadow:none!important}.bc2-finding{break-inside:auto}.bc2-finding-head,.bc2-block{break-inside:avoid}.bc2-inline-photo-grid img{height:56mm}}"
     ].join("\n");
     document.head.appendChild(style);
   }
@@ -615,6 +696,8 @@
     root.setAttribute("aria-label", "Customer inspection findings and rectification guide");
     root.previewState = inspectionState(data);
     root.splitGroupKeys = [];
+    root.mergeSets = [];
+    root.mergeOriginalCards = new Map();
     root.reportGroups = groups;
     root.reportPhotos = photos;
     var outcome = reportOutcome(data, groups, false);
@@ -649,7 +732,8 @@
     // immutable. Edit recommendations or annotate a new draft item only.
     var selector = scope.classList.contains("bc2-manual-finding")
       ? ".bc2-finding-head strong, .bc2-block p, .bc2-block li"
-      : ".bc2-options li";
+      : ".bc2-options li, .bc2-merged-finding .bc2-finding-head strong";
+    if (scope.classList.contains("bc2-merged-finding")) selector = ".bc2-options li, .bc2-finding-head strong";
     scope.querySelectorAll(selector).forEach(function (el) {
       el.setAttribute("contenteditable", "plaintext-only");
       el.setAttribute("spellcheck", "true");
@@ -671,8 +755,8 @@
     var data = window.gatherInspectionData();
     if (inspectionState(data) !== root.previewState) return null;
     var generated = root.querySelectorAll(".bc2-finding:not(.bc2-manual-finding)");
-    var groups = groupClientFindings(filterClientFindings(data.findings), linkedFenceScopes(data), root.splitGroupKeys);
-    if (generated.length !== groups.length) return null;
+    var groups = previewGroups(data, root.splitGroupKeys, root.mergeSets);
+    if (!groups || generated.length !== groups.length) return null;
     // Verify the same deterministic partition and order, not just card count.
     if (groups.some(function (group, index) {
       return generated[index].getAttribute("data-report-group") !== group.key;
@@ -680,6 +764,129 @@
     var manual = root.querySelector(".bc2-manual-finding");
     setOutcome(root, reportOutcome(data, groups, manual));
     return data;
+  }
+
+  function selectedCards(root) {
+    return Array.from(root.querySelectorAll(".bc2-merge-select:checked")).map(function (input) {
+      return input.closest(".bc2-finding");
+    });
+  }
+
+  function updateMergeControls(root) {
+    var cards = Array.from(root.querySelectorAll(".bc2-finding:not(.bc2-manual-finding)"));
+    cards.forEach(function (article) {
+      var input = article.querySelector(".bc2-merge-select");
+      if (!input) return;
+      input.closest("label").hidden = cards.length < 2;
+      if (cards.length < 2) input.checked = false;
+      article.classList.toggle("bc2-selected", input.checked);
+      var number = article.querySelector(".bc2-finding-head>span");
+      var title = article.querySelector(".bc2-finding-head strong");
+      input.setAttribute("aria-label", "Select " + (number ? number.textContent + " " : "") + (title ? title.textContent : "item") + " to merge");
+    });
+    var bar = root.querySelector(".bc2-merge-bar");
+    if (!bar) return;
+    var count = selectedCards(root).length;
+    bar.hidden = count === 0;
+    bar.querySelector(".bc2-merge-count").textContent = count + " selected";
+    bar.querySelector(".bc2-merge-apply").disabled = count < 2;
+  }
+
+  function clearMergeSelection(root) {
+    Array.from(root.querySelectorAll(".bc2-merge-select")).forEach(function (input) { input.checked = false; });
+    updateMergeControls(root);
+  }
+
+  function createGroupArticle(group, index, photos, edits) {
+    var template = document.createElement("template");
+    template.innerHTML = renderFindingGroup(group, index, photos, edits);
+    var article = template.content.firstElementChild;
+    makeReportTextEditable(article);
+    return article;
+  }
+
+  // Keep all untouched cards (including their edited options and excluded
+  // evidence) as the very same DOM nodes. Only rearrange the generated cards.
+  function replaceReportGroups(root, nextGroups, replacements) {
+    var list = root.querySelector(".bc2-findings-list");
+    var existing = new Map(Array.from(root.querySelectorAll(".bc2-finding:not(.bc2-manual-finding)")).map(function (article) {
+      return [article.getAttribute("data-report-group"), article];
+    }));
+    var manual = list.querySelector(".bc2-manual-finding");
+    var nextKeys = new Set(nextGroups.map(function (group) { return group.key; }));
+    existing.forEach(function (article, key) {
+      if (!nextKeys.has(key) || replacements && replacements.has(key)) article.remove();
+    });
+    nextGroups.forEach(function (entry, index) {
+      var article = replacements && replacements.get(entry.key) || existing.get(entry.key) ||
+        createGroupArticle(entry, index, root.reportPhotos);
+      list.insertBefore(article, manual || null);
+    });
+    root.reportGroups = nextGroups;
+    clearMergeSelection(root);
+    syncFindingControls(root);
+  }
+
+  function mergeSelectedCards(root) {
+    var selected = selectedCards(root);
+    if (selected.length < 2) return;
+    var data = validatePreview(root);
+    if (!data) { window.alert("The inspection changed. Reset the preview before merging."); return; }
+    var keys = selected.map(function (article) { return article.getAttribute("data-report-group"); });
+    var groups = root.reportGroups.filter(function (group) { return keys.indexOf(group.key) !== -1; });
+    if (groups.length !== selected.length) return;
+    var members = [].concat.apply([], groups.map(function (group) { return group.memberKeys || [group.key]; }));
+    var previousSets = root.mergeSets.filter(function (set) {
+      return !set.some(function (key) { return members.indexOf(key) !== -1; });
+    });
+    var mergeSets = previousSets.concat([members]);
+    var nextGroups = previewGroups(data, root.splitGroupKeys, mergeSets);
+    if (!nextGroups) return;
+    var merged = nextGroups.find(function (group) {
+      return group.memberKeys && group.memberKeys.length === members.length &&
+        group.memberKeys.every(function (key) { return members.indexOf(key) !== -1; });
+    });
+    if (!merged) return;
+
+    // Use edited recommendations and current evidence selections, not guesses
+    // from captions. If a photo is still visible in any input card, keep it
+    // once; if excluded from every input card, keep that exclusion.
+    var edits = { title: combinedTitle(selected.map(function (article) {
+      return article.querySelector(".bc2-finding-head strong").textContent;
+    })), options: [], visiblePhotoCodes: [] };
+    selected.forEach(function (article) {
+      var key = article.getAttribute("data-report-group");
+      if (!article.classList.contains("bc2-merged-finding")) root.mergeOriginalCards.set(key, article);
+      edits.options = edits.options.concat(Array.from(article.querySelectorAll(".bc2-options li")).map(function (el) { return el.textContent; }));
+      edits.visiblePhotoCodes = edits.visiblePhotoCodes.concat(Array.from(article.querySelectorAll(".bc2-evidence img")).map(function (img) { return img.getAttribute("alt"); }));
+    });
+    var replacement = createGroupArticle(merged, nextGroups.indexOf(merged), root.reportPhotos, edits);
+    root.mergeSets = mergeSets;
+    replaceReportGroups(root, nextGroups, new Map([[merged.key, replacement]]));
+    replacement.scrollIntoView({ block: "start" });
+    replacement.querySelector(".bc2-finding-head strong").focus({ preventScroll: true });
+  }
+
+  function separateMergedCards(root, key) {
+    var group = root.reportGroups.find(function (entry) { return entry.key === key && entry.memberKeys; });
+    if (!group) return;
+    var data = validatePreview(root);
+    if (!data) { window.alert("The inspection changed. Reset the preview before separating."); return; }
+    if (!window.confirm("Separate these merged cards? Edits and photo exclusions made before merging will return. Changes made to the merged card itself will reset.")) return;
+    var mergeSets = root.mergeSets.filter(function (set) {
+      return !set.some(function (member) { return group.memberKeys.indexOf(member) !== -1; });
+    });
+    var nextGroups = previewGroups(data, root.splitGroupKeys, mergeSets);
+    if (!nextGroups) return;
+    var replacements = new Map();
+    group.memberKeys.forEach(function (member) {
+      if (root.mergeOriginalCards.has(member)) {
+        replacements.set(member, root.mergeOriginalCards.get(member));
+        root.mergeOriginalCards.delete(member);
+      }
+    });
+    root.mergeSets = mergeSets;
+    replaceReportGroups(root, nextGroups, replacements);
   }
 
   function syncFindingControls(root) {
@@ -704,6 +911,7 @@
 
     var next = root.querySelector(".bc2-next");
     if (next) next.hidden = findings.length === 0;
+    updateMergeControls(root);
     validatePreview(root);
   }
 
@@ -737,7 +945,18 @@
 
     if (root.dataset.bcReportControlsBound !== "1") {
       root.dataset.bcReportControlsBound = "1";
+      root.addEventListener("change", function (event) {
+        if (event.target.matches(".bc2-merge-select")) updateMergeControls(root);
+      });
       root.addEventListener("click", function (event) {
+        if (root.inert) return;
+        if (event.target.closest(".bc2-merge-clear")) { clearMergeSelection(root); return; }
+        if (event.target.closest(".bc2-merge-apply")) { mergeSelectedCards(root); return; }
+        var unmergeButton = event.target.closest(".bc2-unmerge");
+        if (unmergeButton && root.contains(unmergeButton)) {
+          separateMergedCards(root, unmergeButton.closest(".bc2-finding").getAttribute("data-report-group"));
+          return;
+        }
         var photoButton = event.target.closest(".bc2-photo-exclude");
         if (photoButton && root.contains(photoButton)) {
           var figure = photoButton.closest("figure");
@@ -753,32 +972,14 @@
           var groupedArticle = splitButton.closest(".bc2-finding");
           var key = groupedArticle && groupedArticle.getAttribute("data-report-group");
           var group = (root.reportGroups || []).find(function (entry) { return entry.key === key; });
-          if (!group || group.findings.length < 2 || !validatePreview(root)) return;
+          if (!group || group.memberKeys || group.findings.length < 2 || !validatePreview(root)) return;
           if (!window.confirm("Show these checks individually? Repair-option edits and photo exclusions on this item will reset. Other report items stay unchanged.")) return;
           var data = window.gatherInspectionData();
           var splitKeys = root.splitGroupKeys.concat(key);
-          var nextGroups = groupClientFindings(filterClientFindings(data.findings), linkedFenceScopes(data), splitKeys);
-          // Separate checks may interleave with other groups. Reorder only the
-          // generated cards; do not rebuild or discard edits on other items.
-          var existing = new Map(Array.from(root.querySelectorAll(".bc2-finding:not(.bc2-manual-finding)")).map(function (article) {
-            return [article.getAttribute("data-report-group"), article];
-          }));
-          var list = root.querySelector(".bc2-findings-list");
-          var manual = list.querySelector(".bc2-manual-finding");
-          groupedArticle.remove();
-          nextGroups.forEach(function (entry, index) {
-            var article = existing.get(entry.key);
-            if (!article) {
-              var template = document.createElement("template");
-              template.innerHTML = renderFindingGroup(entry, index, root.reportPhotos);
-              article = template.content.firstElementChild;
-              makeReportTextEditable(article);
-            }
-            list.insertBefore(article, manual || null);
-          });
+          var nextGroups = previewGroups(data, splitKeys, root.mergeSets);
+          if (!nextGroups) return;
           root.splitGroupKeys = splitKeys;
-          root.reportGroups = nextGroups;
-          syncFindingControls(root);
+          replaceReportGroups(root, nextGroups);
           return;
         }
 
@@ -807,7 +1008,8 @@
 
   function reportSnapshot(root, data) {
     var copy = root.cloneNode(true);
-    copy.querySelectorAll("button, .bc2-add-finding-row, .bc2-split-row, .bc2-draft-info").forEach(function (el) { el.remove(); });
+    copy.querySelectorAll("button, .bc2-add-finding-row, .bc2-split-row, .bc2-merge-controls, .bc2-merge-bar, .bc2-draft-info").forEach(function (el) { el.remove(); });
+    copy.querySelectorAll(".bc2-selected").forEach(function (el) { el.classList.remove("bc2-selected"); });
     copy.querySelectorAll("[contenteditable]").forEach(function (el) {
       el.textContent = el.textContent;
       el.removeAttribute("contenteditable");
@@ -881,7 +1083,7 @@
     var bar = document.createElement("div");
     bar.id = "bc2EditorBar";
     bar.innerHTML =
-      '<span class="bc2-editor-note">Review grouped items &amp; edit fixes</span>' +
+      '<span class="bc2-editor-note">Select cards to merge &amp; edit fixes</span>' +
       '<button class="bc2-print" type="button">Print / Save PDF</button>' +
       '<button class="bc2-reset" type="button">Reset preview</button>' +
       '<button class="bc2-close" type="button">Close</button>';
