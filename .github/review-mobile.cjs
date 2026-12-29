@@ -113,6 +113,47 @@ window.addEventListener("load", async () => {
     await wait();
     expect(!get('[name=cprSignVisible]').closest("label").hidden && get('[name=cprSignVisible]').value==="Pass", "no cross-job answer leakage");
     expect(!get("#reviewSummaryBtn span").textContent.startsWith("Return"), "no cross-job return point");
+    // Reopen a saved inspection with seven failed checks for two rear-fence issues.
+    const third=JSON.parse(JSON.stringify(legacy));
+    third.id="smart-report";
+    Object.assign(third.fields,{cprSignPresentSafety:"Pass",cprSignVisible:"Pass",cprSignMinimumSize:"Pass",cprSignContentCompliant:"Pass",multiplePools:"No",poolCount:"1"});
+    const cfg=JSON.parse(third.fields.barrierQuestionConfig);
+    cfg.fences.f1={materialType:"Timber",finishSafe:"Pass",groundOpeningObserved:"Yes",nczClimbables:"Yes"};
+    third.fields.barrierQuestionConfig=JSON.stringify(cfg);
+    third.fenceSections[0].fields={fenceType:"Timber",fenceHeight:"1250",fenceGroundClearance:"145",fenceGaps:"Fail",fenceProjectionsCompliant:"Fail",fenceMaterialFinishSafe:"Pass",fenceComments:"Ground gap and rail"};
+    third.climbabilitySections[0].fields={nczSideOfBarrier:"Outside pool area",nczNoHandholdsFootholds:"Fail",nczProjectionsIndentationsCompliant:"Fail",ncz900Provided:"Fail",nczCompliant:"Fail",nczComments:"Rail foothold"};
+    third.otherPoolSections=[];
+    expect(loadInspectionIntoForm(third), "opens saved report fixture");
+    await wait();
+    const originalData=gatherInspectionData();
+    const failed=originalData.findings.filter(f=>f.status==="fail");
+    expect(failed.length===7,"seven actual failed checks: "+failed.map(f=>f.fieldName).join(","));
+    window.enterDownloadMode();
+    const report=get("#customerReportV2Root");
+    const cards=()=>all("#customerReportV2Root .bc2-finding");
+    expect(cards().length===2, "two grouped cards: "+cards().map(c=>c.querySelector("strong").textContent).join(","));
+    expect(report.textContent.includes("145 mm (maximum 100 mm)") && report.textContent.includes("treated-timber plinth") && report.textContent.includes("angled timber wedge"), "measurements and practical guidance visible");
+    expect(get(".bc2-summary strong",report).textContent==="2", "correct summary count");
+    expect(report.dataset.outcome==="Draft","incomplete report remains draft");
+    expect(report.scrollWidth<=report.clientWidth+1,"report fits mobile width");
+    const first=cards()[0];
+    const edited=get(".bc2-options li",first);
+    edited.textContent="Custom repair note for this gap";
+    window.confirm=()=>true;
+    get(".bc2-split",cards()[1]).click();
+    expect(cards().length===6, "split restores every individual foothold check");
+    expect(get(".bc2-summary strong",report).textContent==="6","split updates count");
+    expect(cards()[0]===first && edited.textContent==="Custom repair note for this gap","split retains other edits");
+    expect(report.dataset.outcome==="Draft","split cannot change draft decision");
+    expect(JSON.stringify(gatherInspectionData().findings)===JSON.stringify(originalData.findings),"split did not change recorded checks");
+    get("#bc2EditorBar .bc2-reset").click();
+    expect(cards().length===2,"reset restores grouping");
+    expect(!get("#customerReportV2Root").textContent.includes("Custom repair note"),"reset discards preview edits as expected");
+    get("#bc2EditorBar .bc2-close").click();
+    expect(!get("#customerReportV2Root") && currentTab==="home","close returns to existing inspection list");
+    expect(loadInspectionIntoForm(third),"reopen original saved report");
+    expect(get('[data-record-id=fence-record] [name=fenceGroundClearance]').value==="145","saved inspection measurement retained on reopen");
+    expect(gatherInspectionData().findings.filter(f=>f.status==="fail").length===7,"saved checklist still has seven failures");
     result("PASSED");
   } catch (error) { result(error.stack || error.message); }
 });
@@ -139,6 +180,6 @@ try {
     ],{encoding:"utf8",maxBuffer:6000000,timeout:40000,stdio:["ignore","pipe","ignore"]});
     const result=output.match(/<output id="smoke">([\s\S]*?)<\/output>/)?.[1];
     if(result!=="PASSED") throw Error("Inspection review smoke test at "+width+"px: "+result);
-    console.log("Review links, restored answers, conditional checks and mobile layout OK at "+width+"px");
+    console.log("Review links, restored answers, smart report grouping/split and mobile layout OK at "+width+"px");
   }
 } finally {fs.rmSync(root,{recursive:true,force:true,maxRetries:3});}

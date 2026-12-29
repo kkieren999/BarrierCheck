@@ -6,7 +6,40 @@
   "use strict";
 
   window.BARRIER_CHECK_REPORT_LOGIC = {
-    version: "20261223.1",
+    version: "20261229.2",
+    // Report-only families. Exact field names, not free-text titles or guessed
+    // causes. A shared assessment is attached only when its cause is unambiguous.
+    smartFamilies: [
+      { id: "fence-bottom-gap", fields: ["fenceGroundClearance"], shared: "openings" },
+      { id: "fence-apertures", fields: ["fenceApertureSize"], shared: "openings" },
+      { id: "fence-openings", fields: ["fenceGaps"], fallback: "openings" },
+      { id: "fence-strength", fields: ["fenceStrengthRigid", "fenceFixingsSecure"] },
+      { id: "fence-mesh", fields: ["fenceMeshRestraints"] },
+      { id: "fence-height", fields: ["fenceHeight"] },
+      { id: "boundary-height", fields: ["boundaryFenceHeight"], shared: "boundary" },
+      { id: "boundary-assessment", fields: ["boundaryCompliant"], fallback: "boundary" },
+      { id: "fixed-foothold", fields: ["fenceProjectionsCompliant", "nczProjectionsIndentationsCompliant", "nczHorizontalUnusable", "stepsLedgesRaisedAreasClear"], shared: "ncz" },
+      { id: "raised-garden", fields: ["raisedGardenBedsAssessed"], shared: "ncz" },
+      { id: "climbable-vegetation", fields: ["nczVegetationNonClimbable"], shared: "ncz" },
+      { id: "climbable-object", fields: ["nczDistance", "nczObjectsRemoved"], shared: "ncz" },
+      { id: "climbable-fixture", fields: ["tapsPowerOutletsAssessed"], shared: "ncz" },
+      { id: "ncz-assessment", fields: ["fenceNCZClear", "ncz900Provided", "nczNoHandholdsFootholds", "nczCompliant", "additionalClearAreaMaintained", "effectiveBarrierHeightMaintained"], fallback: "ncz" },
+      { id: "ncz-layout", fields: ["nczCorrectSide", "nczEnds", "nczInsideIntersection"] },
+      { id: "gate-bottom-gap", fields: ["gateGapUnder", "gateGapUnderCompliant"] },
+      { id: "gate-operation", fields: ["gateSelfClosing", "gateClosesFromAnyPosition", "gateSelfLatching", "gateLatchPreventsReopening", "gateFullArc", "gateHardwareSecure", "gateTestArc"] },
+      { id: "gate-latch-access", fields: ["gateLatchHeight", "gateLatchRailHeight", "gateLatchDrop", "gateLatchShieldGap", "gateLatchHeightCompliant", "gateLatchShielded", "gateLatchReachThroughGaps", "gateLatchInside", "gateLatchReach"] },
+      { id: "gate-direction", fields: ["gateSwingsAway"] },
+      { id: "gate-propped", fields: ["gateCannotBeProppedOpen"] },
+      { id: "gate-hinges", fields: ["gateHingesSafe"] },
+      { id: "gate-double-leaf", fields: ["gateDoubleLeaf"] },
+      { id: "cpr-sign", fields: ["cprSignPresentSafety", "cprSignVisible", "cprSignWeatherproof", "cprSignMinimumSize", "cprSignContentCompliant", "otherPoolSignPresentSafety", "otherPoolSignVisible", "otherPoolSignWeatherproof", "otherPoolSignMinimumSize", "otherPoolSignContentCompliant"] },
+      { id: "window-access", fields: ["barrierWindowOpeningRestricted", "barrierWindowScreenBarsMeshFixed", "barrierWindowFixingsRequireTools", "barrierWindowCompliant", "windowOpeningRestricted", "screenBarsMeshFixed", "fixingsRequireTools"] },
+      { id: "fence-condition", fields: ["looseBrokenComponentsAbsent", "rustedWeakenedComponentsAbsent"] },
+      { id: "surface-hazard", fields: ["sharpEdgesAbsent", "sharpProjectionsAbsent", "fenceMaterialFinishSafe"] },
+      { id: "neighbour-side", fields: ["boundaryNeighbourSideClear", "neighbourAccessControlled"], shared: "boundary" },
+      { id: "pump-climbable", fields: ["pumpFilterClimbableAccess"] },
+      { id: "temporary-barrier", fields: ["temporaryFenceSecure", "temporaryFencingPresent", "temporaryApprovalValid", "barrierNotAlteredUnsafely"] }
+    ],
     // Group related checks within a structure only. Keep all measurements
     // and checks, even when a broader check fails elsewhere.
     scenarios: [

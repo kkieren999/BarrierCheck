@@ -61,3 +61,12 @@ before deployment.
 - [QDC MP 3.4](https://www.housing.qld.gov.au/__data/assets/pdf_file/0015/4812/qdcmp3.4swimmingpoolbarriers.pdf), P1, A1 and Schedule 1
 - [Guideline for pool safety inspectors](https://www.housing.qld.gov.au/__data/assets/pdf_file/0035/58985/guideline-pool-safety-inspsecter-swimming-pool-safety.pdf)
 - [QBCC Code of Conduct](https://qbcc.qld.gov.au/sites/default/files/2021-09/publication-pool-safety-inspector-code-conduct.pdf) and [record keeping](https://www.qbcc.qld.gov.au/sites/default/files/documents/guide-psi-record-keeping.pdf)
+
+### Smart report findings / owner-friendly guidance (2026-12-29)
+
+- On a synthetic saved job with a 145 mm rear-fence bottom opening and a fixed foothold, seven failed fence/NCZ checks should produce two report items, retaining the exact measurements, failed checks, requirements, source references and original photo/notes ownership.
+- A report links fence and NCZ only via a unique existing layout run and unambiguous section record IDs. Duplicate or missing identities must never merge based on location text. Independent defect causes remain distinct; ambiguous shared NCZ/opening assessments remain visible.
+- Confirm the practical guidance is editable, alternative suggestions are site-dependent, and fixes cannot change the rule engine or formal outcome. Split an item into individual checks; the other report items and their edits remain untouched. Reset restores automatic grouping. The print/archive boundary must still validate the current inspection and the exact generated group keys.
+- No migration or change to inspection fields/records, rules, Firestore, or previously saved report snapshots. A regenerated guide uses the current report generator. Existing archived guides retain their stored HTML and styles.
+
+Guidance sources: Queensland Government pool safety tips and QBCC pool fence, inspection/certification, CPR sign and pool safety guidance (verified 2026-12-29). Specific site suitability remains the inspector's assessment.
