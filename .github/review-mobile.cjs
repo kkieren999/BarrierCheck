@@ -150,7 +150,10 @@ window.addEventListener("load", async () => {
     expect(cards().length===2,"reset restores grouping");
     expect(!get("#customerReportV2Root").textContent.includes("Custom repair note"),"reset discards preview edits as expected");
     get("#bc2EditorBar .bc2-close").click();
-    expect(!get("#customerReportV2Root") && get('[data-record-id=fence-record] [name=fenceGroundClearance]').value==="145","close preserves saved inspection measurement");
+    expect(!get("#customerReportV2Root") && currentTab==="home","close returns to existing inspection list");
+    expect(loadInspectionIntoForm(third),"reopen original saved report");
+    expect(get('[data-record-id=fence-record] [name=fenceGroundClearance]').value==="145","saved inspection measurement retained on reopen");
+    expect(gatherInspectionData().findings.filter(f=>f.status==="fail").length===7,"saved checklist still has seven failures");
     result("PASSED");
   } catch (error) { result(error.stack || error.message); }
 });
