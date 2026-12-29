@@ -29,7 +29,7 @@ function harness() {
   // Expose private helpers only in this isolated test realm.
   const js = read('customer-report-v2.js');
   vm.runInContext(js.slice(0, js.lastIndexOf('})();')) +
-    'Object.assign(window,{buildPhotoRegistry, reportOutcome, reportHeader, renderFindings, renderFollowUps, groupClientFindings, filterClientFindings, inspectionState, printReport, validatePreview});})();', ctx);
+    'Object.assign(window,{buildPhotoRegistry, reportOutcome, reportHeader, renderFindings, renderFollowUps, groupClientFindings, linkedFenceScopes, filterClientFindings, inspectionState, printReport, validatePreview});})();', ctx);
 
   function addCard(id, title, area, values, section = 'gateItem') {
     const card = {
@@ -48,6 +48,7 @@ function harness() {
     function closest(sel) {
       return sel === (section ? '.fence-card' : 'details') ? card : null;
     }
+    card.closest = closest;
     card.controls = Object.entries(values).map(([name, value]) => ({
       name, value: String(value), closest, hasAttribute: k => k === 'data-save',
       tagName: typeof value === 'number' ? 'INPUT' : 'SELECT'
@@ -61,9 +62,9 @@ function harness() {
     return card;
   }
 
-  function render() {
+  function render(data, splitKeys) {
     const all = ctx.collectFindings();
-    const groups = ctx.groupClientFindings(ctx.filterClientFindings(all));
+    const groups = ctx.groupClientFindings(ctx.filterClientFindings(all), data && ctx.linkedFenceScopes(data), splitKeys);
     const photos = ctx.buildPhotoRegistry();
     return { all, groups, content: ctx.renderFindings(groups, photos), advice: ctx.renderFollowUps(all, photos) };
   }
@@ -198,4 +199,115 @@ test('explicit foreign photo stamps, paths and component IDs are excluded withou
   photo.stampText = '23/12/2026 | BC-1 | Gate 1 | Test';
   assert.equal(ctx.buildPhotoRegistry(data).length, 0);
   assert.equal(photo.url, 'photo.jpg');
+});
+
+function rearFixture() {
+  const h = harness();
+  const fence = h.addCard('rear-fence', 'Back Rear Fence', 'fence-1', {
+    fenceGroundClearance: 145, fenceGaps: 'Fail', fenceProjectionsCompliant: 'Fail'
+  }, 'fence');
+  const ncz = h.addCard('rear-ncz', 'NCZ — Back Rear Fence', 'climbability-1', {
+    nczNoHandholdsFootholds: 'Fail', nczProjectionsIndentationsCompliant: 'Fail',
+    ncz900Provided: 'Fail', nczCompliant: 'Fail'
+  }, 'climbabilityItem');
+  fence.dataset.layoutId = ncz.dataset.layoutId = 'rear-run';
+  const data = {
+    fields: { barrierLayoutConfig: JSON.stringify({fences: [{id: 'rear-run'}]}) },
+    fenceSections: [{recordId:'rear-fence'}], climbabilitySections: [{recordId:'rear-ncz'}]
+  };
+  return {...h, fence, ncz, data};
+}
+test('seven rear fence/NCZ failures produce two actionable items with exact check coverage', () => {
+  const {render, data} = rearFixture();
+  const {all, groups, content} = render(data);
+  assert.equal(all.length, 7);
+  assert.equal(groups.length, 2);
+  assert.deepEqual(Array.from(groups, g => g.scenario.id), ['fence-bottom-gap', 'fixed-foothold']);
+  assert.deepEqual(Array.from(groups, g => g.findings.length), [2,5]);
+  const covered = groups.flatMap(g => g.findings).map(f => f.__reportIndex).sort((a,b)=>a-b);
+  assert.deepEqual(Array.from(covered), [0,1,2,3,4,5,6]);
+  assert.match(content, /145 mm \(maximum 100 mm\)/);
+  assert.match(content, /treated-timber plinth/);
+  assert.match(content, /angled timber wedge/);
+  assert.match(content, /polycarbonate/);
+  assert.match(content, /photo-rear-fence.jpg/);
+  assert.match(content, /photo-rear-ncz.jpg/);
+  assert.equal((content.match(/photo-rear-ncz.jpg/g)||[]).length,1);
+  assert.doesNotMatch(content.split('</article>')[0], /photo-rear-ncz.jpg|Note rear-ncz/);
+  assert.match(content, /Show these checks separately/);
+  assert.ok(all.every(f=>!('__reportIndex' in f)), 'source findings not mutated');
+});
+
+test('missing or ambiguous links never combine different fence and NCZ scopes', () => {
+  const {render, data, fence, ncz, addCard} = rearFixture();
+  assert.equal(render().groups.length,3);
+  ncz.dataset.layoutId = 'other-run';
+  assert.equal(render(data).groups.length,3);
+  ncz.dataset.layoutId = fence.dataset.layoutId;
+  const extra = addCard('other-ncz','NCZ — Back Rear Fence','climbability-2',{nczCompliant:'Fail'},'climbabilityItem');
+  extra.dataset.layoutId = 'rear-run';
+  data.climbabilitySections.push({recordId:'other-ncz'});
+  assert.equal(render(data).groups.length,4);
+  extra.dataset.layoutId = 'another-run';
+  assert.equal(render(data).groups.length,3);
+  data.fields.barrierLayoutConfig = JSON.stringify({fences:[{id:'rear-run'},{id:'rear-run'}]});
+  assert.equal(render(data).groups.length,4);
+});
+
+test('unrelated climbing causes and unknown opening assessments are not assigned to another cause', () => {
+  const {render, data, addCard, ncz, fence} = rearFixture();
+  const vegetation = addCard('unused','Temporary','climbability-3',{nczVegetationNonClimbable:'Fail'},'climbabilityItem');
+  // Move its test control to the actual corresponding NCZ card.
+  vegetation.controls[0].closest = ncz.closest;
+  ncz.controls.push(vegetation.controls.pop());
+  const aperture = addCard('unused2','Temporary','fence-3',{fenceApertureSize:120},'fence');
+  aperture.controls[0].closest = fence.closest;
+  fence.controls.push(aperture.controls.pop());
+  const {groups, all} = render(data);
+  assert.deepEqual(Array.from(groups, g=>g.scenario.id).sort(), ['fence-apertures','fence-bottom-gap','fence-openings','fixed-foothold','climbable-vegetation','ncz-assessment'].sort());
+  assert.equal(groups.flatMap(g=>g.findings).length, all.length);
+  assert.equal(groups.find(g=>g.scenario.id==='fixed-foothold').findings.length,2);
+});
+
+test('split restores individual checks without changing other items, measurements or evidence', () => {
+  const {render, data} = rearFixture();
+  const initial = render(data);
+  const split = render(data,[initial.groups[1].key]);
+  assert.equal(split.groups.length,6);
+  assert.equal(split.groups[0].key,initial.groups[0].key);
+  const covered = split.groups.flatMap(g=>g.findings).map(f=>f.__reportIndex).sort((a,b)=>a-b);
+  assert.deepEqual(Array.from(covered),[0,1,2,3,4,5,6]);
+  assert.match(split.content,/145 mm \(maximum 100 mm\)/);
+  assert.match(split.content,/photo-rear-ncz.jpg/);
+});
+
+test('every practical family maps real fields and contains bounded editable guidance', () => {
+  const {ctx} = harness();
+  const families = ctx.BARRIER_CHECK_REPORT_LOGIC.smartFamilies;
+  const profiles = ctx.BARRIER_CHECK_RECTIFICATION_LIBRARY.smartGuidance;
+  const bank = JSON.parse(read('rules/qld-pool-safety-2024.json')).rules;
+  const fields = new Set();
+  for (const family of families) {
+    assert.ok(profiles[family.id],family.id);
+    for (const field of family.fields) {
+      assert.ok(!fields.has(field),field);
+      fields.add(field);
+      assert.ok(bank.some(r=>r.field===field.replace(/^otherPoolSign/,'cprSign')), field);
+    }
+    assert.ok(profiles[family.id].rectificationOptions.length<=3);
+    assert.ok(profiles[family.id].rectificationOptions.length>=1);
+  }
+  assert.equal(Object.keys(profiles).length,families.length);
+});
+
+test('different CPR signs and independent gate defects remain separate', () => {
+  const {render,addCard} = harness();
+  addCard('main','CPR','cpr-sign',{cprSignPresentSafety:'Fail'},'');
+  addCard('spa','Spa','spa-1',{otherPoolSignVisible:'Fail',otherPoolSignMinimumSize:'Fail'},'otherPool');
+  addCard('gate','Gate','gate-1',{gateSelfClosing:'Fail',gateClosesFromAnyPosition:'Fail',gateSelfLatching:'Fail',gateGapUnder:120,gateGapUnderCompliant:'Fail'});
+  const {groups,content} = render();
+  assert.equal(groups.length,4);
+  assert.deepEqual(Array.from(groups,g=>g.findings.length),[1,2,3,2]);
+  assert.match(content,/300 × 300 mm/);
+  assert.match(content,/120 mm \(maximum 100 mm\)/);
 });

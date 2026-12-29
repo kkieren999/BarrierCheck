@@ -3,7 +3,7 @@
 (function () {
   "use strict";
 
-  var REPORT_VERSION = "20261223.1";
+  var REPORT_VERSION = "20261229.2";
   var priorCloseDownloadMode = window.closeDownloadMode;
   var CLIENT_REPORT_HIDDEN_FINDING_IDS = [
     "overall-result-fail",
@@ -253,17 +253,108 @@
     return result;
   }
 
-  function groupClientFindings(findings) {
+  // The layout editor explicitly pairs one fence and one NCZ card by ID.
+  // Read that relationship in the report only: no new persisted fields, no
+  // title matching, no change to photo/record identity or the rule engine.
+  function linkedFenceScopes(data) {
+    var links = Object.create(null);
+    var layout;
+    try { layout = JSON.parse((data.fields || {}).barrierLayoutConfig || "{}"); }
+    catch (error) { return links; }
+    if (!Array.isArray(layout.fences)) return links;
+    var scopeOf = window.createFindingScopes();
+    var cards = Array.from(document.querySelectorAll(".fence-card"));
+    layout.fences.forEach(function (run) {
+      if (!run || !run.id || layout.fences.filter(function (f) { return f && f.id === run.id; }).length !== 1) return;
+      var pair = cards.filter(function (card) {
+        return card.dataset.layoutId === run.id &&
+          ["fence", "climbabilityItem"].indexOf(card.dataset.section) !== -1;
+      });
+      if (pair.length !== 2) return;
+      var fence = pair.find(function (card) { return card.dataset.section === "fence"; });
+      var ncz = pair.find(function (card) { return card.dataset.section === "climbabilityItem"; });
+      if (!fence || !ncz || !fence.dataset.recordId || !ncz.dataset.recordId) return;
+      function uniqueRecord(card, sections) {
+        return Array.isArray(sections) && sections.filter(function (record) {
+          return record && record.recordId === card.dataset.recordId;
+        }).length === 1 && cards.filter(function (other) {
+          return other.dataset.section === card.dataset.section && other.dataset.recordId === card.dataset.recordId;
+        }).length === 1;
+      }
+      if (!uniqueRecord(fence, data.fenceSections) || !uniqueRecord(ncz, data.climbabilitySections)) return;
+      var key = "fence-run:" + run.id;
+      var fenceScope = scopeOf(fence);
+      var nczScope = scopeOf(ncz);
+      var link = { key: key, title: fenceScope.title };
+      links[fenceScope.key] = link;
+      links[nczScope.key] = link;
+    });
+    return links;
+  }
+
+  function smartScenario(id) {
+    var profiles = library().smartGuidance || {};
+    return profiles[id] ? Object.assign({ id: id }, profiles[id]) : null;
+  }
+
+  function smartBuckets(bucket) {
+    var remaining = bucket.findings.slice();
+    var groups = [];
+    var families = reportLogicBank().smartFamilies || [];
+    function take(family) {
+      var scenario = smartScenario(family.id);
+      if (!scenario) return;
+      var matched = remaining.filter(function (finding) {
+        return family.fields.indexOf(finding.fieldName) !== -1;
+      });
+      if (!matched.length) return;
+      var group = { key: bucket.key + ":smart:" + family.id, findings: matched, scenario: scenario,
+        shared: family.shared, title: bucket.title };
+      groups.push(group);
+      remaining = remaining.filter(function (finding) { return matched.indexOf(finding) === -1; });
+    }
+    families.filter(function (family) { return !family.fallback; }).forEach(take);
+    families.filter(function (family) { return family.fallback; }).forEach(function (family) {
+      var causes = groups.filter(function (group) { return group.shared === family.fallback; });
+      // Generic assessments may describe the same defect. If two independent
+      // causes are present, do not guess which one explains the shared failure.
+      if (causes.length === 1) {
+        var related = remaining.filter(function (finding) {
+          return family.fields.indexOf(finding.fieldName) !== -1;
+        });
+        causes[0].findings = causes[0].findings.concat(related);
+        remaining = remaining.filter(function (finding) { return related.indexOf(finding) === -1; });
+      } else take(family);
+    });
+    // Never broaden a legacy scenario across different original structures.
+    var originalScopes = Object.create(null);
+    remaining.forEach(function (finding) {
+      var key = clean(finding.reportGroupKey) || "single-scope:" + finding.__reportIndex;
+      if (!originalScopes[key]) originalScopes[key] = { key: key, findings: [] };
+      originalScopes[key].findings.push(finding);
+    });
+    Object.keys(originalScopes).forEach(function (key) {
+      groups = groups.concat(splitBucketByCausalLogic(originalScopes[key]));
+    });
+    groups.forEach(function (group) {
+      group.findings.sort(function (a, b) { return a.__reportIndex - b.__reportIndex; });
+      group.order = group.findings[0].__reportIndex;
+    });
+    return groups;
+  }
+
+  function groupClientFindings(findings, links, splitKeys) {
     var buckets = [];
     var bucketMap = Object.create(null);
-
+    links = links || Object.create(null);
     (findings || []).forEach(function (original, index) {
-      var finding = Object.assign({ __reportIndex: index }, original);
-      var key = clean(finding && finding.reportGroupKey);
-      if (!key) key = "single-scope:" + index;
+      var finding = Object.assign({}, original, { __reportIndex: index });
+      var scope = clean(finding.reportGroupKey) || "single-scope:" + index;
+      var link = Object.prototype.hasOwnProperty.call(links, scope) ? links[scope] : null;
+      var key = link ? link.key : scope;
 
       if (!bucketMap[key]) {
-        bucketMap[key] = { key: key, findings: [] };
+        bucketMap[key] = { key: key, findings: [], title: link && link.title };
         buckets.push(bucketMap[key]);
       }
       bucketMap[key].findings.push(finding);
@@ -271,10 +362,23 @@
 
     var groups = [];
     buckets.forEach(function (bucket) {
-      groups = groups.concat(splitBucketByCausalLogic(bucket));
+      groups = groups.concat(smartBuckets(bucket));
     });
+    // An inspector may split a suggested group back into the original checks.
+    // This is a presentation choice only; every failed check still appears once.
+    if (splitKeys && splitKeys.length) {
+      groups = groups.reduce(function (result, group) {
+        if (splitKeys.indexOf(group.key) === -1 || group.findings.length < 2) return result.concat(group);
+        return result.concat(group.findings.map(function (finding) {
+          var family = (reportLogicBank().smartFamilies || []).find(function (entry) {
+            return entry.fields.indexOf(finding.fieldName) !== -1;
+          });
+          return { key: group.key + ":split:" + finding.__reportIndex, findings: [finding],
+            scenario: null, guidance: family && smartScenario(family.id), order: finding.__reportIndex };
+        }));
+      }, []);
+    }
     groups.sort(function (a, b) { return a.order - b.order; });
-
     return groups;
   }
 
@@ -346,34 +450,43 @@
 
     var primary = details[0];
     var firstFinding = primary.finding;
-    var item = clean(firstFinding.item || firstFinding.field || "Inspection issue");
+    var item = clean(group.title || firstFinding.item || firstFinding.field || "Inspection issue");
     var scenario = group.scenario || null;
     var title = scenario ? scenarioText(scenario.title, item) : (primary.rule && primary.rule.customerTitle || item);
-    var subTitle = clean(firstFinding.item) && clean(firstFinding.item) !== clean(title) ? clean(firstFinding.item) : "";
+    var subTitle = item !== clean(title) ? item : "";
     var evidence = groupEvidence(group, photos);
 
-    var problemHtml = '<p>' + esc(scenario ? scenarioText(scenario.problem, item) : primary.problem) + '</p>' +
-      '<p class="bc2-related-label">Recorded checks</p>' + listHtml(details.map(checkText));
+    var problemHtml = '<p>' + esc(scenario ? scenarioText(scenario.problem, item) : primary.problem) + '</p>';
 
     var whyItems = scenario
       ? [scenarioText(scenario.why, item)]
       : uniqueStrings(details.map(function (detail) { return detail.why; }));
-    var requirementItems = uniqueStrings(details.map(function (detail) { return detail.requirement; }));
+    var requirementItems = uniqueStrings(details.map(function (detail) {
+      return detail.finding.requirement || detail.requirement;
+    }));
     if (scenario && !requirementItems.length) requirementItems.push(scenarioText(scenario.requirement, item));
-    var sourceItems = uniqueStrings(details.map(function (detail) { return detail.source; }));
-    var options = scenario && scenario.rectificationOptions
-      ? uniqueStrings(scenario.rectificationOptions.map(function (option) { return scenarioText(option, item); }))
+    var sourceItems = uniqueStrings(details.reduce(function (sources, detail) {
+      return sources.concat(detail.source, detail.finding.source || "");
+    }, []));
+    var guidance = scenario || group.guidance;
+    var options = guidance && guidance.rectificationOptions
+      ? uniqueStrings(guidance.rectificationOptions.map(function (option) { return scenarioText(option, item); }))
       : uniqueStrings([].concat.apply([], details.map(function (detail) { return detail.options || []; })));
-    var itemTypes = scenario ? [] : uniqueStrings([].concat.apply([], details.map(function (detail) { return detail.itemTypes || []; })));
+    var itemTypes = guidance ? [] : uniqueStrings([].concat.apply([], details.map(function (detail) { return detail.itemTypes || []; })));
     var notes = uniqueStrings(details.map(function (detail) { return detail.finding.inspectorNotes; }));
 
     return '<article class="bc2-finding" data-report-group="' + esc(group.key) + '"' + (scenario ? ' data-report-scenario="' + esc(scenario.id) + '"' : '') + '>' +
       '<div class="bc2-finding-head"><span>F' + String(index + 1).padStart(2, "0") + '</span><div><strong>' + esc(title) + '</strong>' + (subTitle ? '<small>' + esc(subTitle) + '</small>' : '') + '</div></div>' +
-      '<div class="bc2-block"><b>What needs attention</b>' + problemHtml + '</div>' +
-      '<div class="bc2-block"><b>Why this matters</b>' + (whyItems.length === 1 ? '<p>' + esc(whyItems[0]) + '</p>' : listHtml(whyItems)) + '</div>' +
-      '<div class="bc2-block"><b>Requirement</b>' + (requirementItems.length === 1 ? '<p>' + esc(requirementItems[0]) + '</p>' : listHtml(requirementItems)) +
+      '<div class="bc2-block"><b>What needs attention</b>' + problemHtml +
+        '<p class="bc2-small">' + esc(whyItems.join(" ")) + '</p></div>' +
+      '<div class="bc2-block bc2-options"><b>Suggested fixes</b>' + listHtml(options) + '</div>' +
+      '<div class="bc2-block bc2-technical"><b>Recorded checks and requirements</b>' + listHtml(details.map(function (detail) {
+          var prefix = group.title && /^structure:climbabilityItem:/.test(detail.finding.reportGroupKey) ? "NCZ: " : "";
+          return prefix + checkText(detail);
+        })) +
+        '<p class="bc2-related-label">Requirement</p>' + (requirementItems.length === 1 ? '<p>' + esc(requirementItems[0]) + '</p>' : listHtml(requirementItems)) +
         '<p class="bc2-source"><strong>Source:</strong> ' + esc(sourceItems.join("; ")) + '</p></div>' +
-      '<div class="bc2-block bc2-options"><b>Possible ways to rectify the issue</b>' + listHtml(options) + '</div>' +
+      (group.findings.length > 1 ? '<div class="bc2-split-row"><button type="button" class="bc2-split">Show these checks separately</button></div>' : '') +
       (itemTypes.length ? '<div class="bc2-block bc2-items"><b>Examples of repair/component types that may be suitable</b>' + listHtml(itemTypes) + '<p class="bc2-small">These are generic examples only, not product approvals or guarantees of compliance.</p></div>' : '') +
       (notes.length ? '<div class="bc2-block"><b>Inspector notes</b>' + (notes.length === 1 ? '<p>' + esc(notes[0]) + '</p>' : listHtml(notes)) + '</div>' : '') +
       renderInlineEvidence(evidence) +
@@ -385,7 +498,7 @@
       return renderFindingGroup(group, index, photos);
     }).join("");
     return '<section class="bc2-section bc2-findings-section"><h2>Items requiring attention</h2>' +
-      '<p class="bc2-intro">Related checks appear together for the same component. Each measurement is shown with its applicable limit where available.</p>' +
+      '<p class="bc2-intro">Related failed checks are grouped by issue and location. Every recorded measurement and applicable limit is retained. Suggested fixes are alternatives to review with your inspector.</p>' +
       '<p class="bc2-findings-empty"' + (groups.length ? ' hidden' : '') + '>No failed checks recorded.</p>' +
       '<div class="bc2-findings-list">' + items + '</div>' +
       '<div class="bc2-add-finding-row"><button class="bc2-add-finding" type="button">+ Add draft item</button></div>' +
@@ -431,7 +544,7 @@
     var lib = library();
     var policy = lib.reportPolicy || {};
     var disclaimer = clean(policy.rectificationDisclaimer || "Possible rectification options are examples only. The selected repair must suit the actual barrier and site conditions, satisfy the applicable requirements and be confirmed by inspection after the work is complete.");
-    return '<section class="bc2-guidance"><h2>Important information about rectification</h2><p>' + esc(disclaimer) + '</p><p>Where a component type is mentioned, it is a generic example only. The report does not endorse a particular brand, retailer or product.</p></section>';
+    return '<section class="bc2-guidance"><h2>Important information about rectification</h2><p>' + esc(disclaimer) + '</p><p>Examples are not product approvals. Confirm proposed repairs with your inspector before starting; maintain a safe barrier during work and seek qualified help for structural, electrical or other specialist repairs.</p></section>';
   }
 
   function nextSteps(findings) {
@@ -462,12 +575,12 @@
       ".bc2-block{padding:2mm 2.7mm;border-bottom:1px solid #edf0f2}.bc2-block:last-child{border-bottom:0}.bc2-block>b{display:block;color:#29495d;font-size:7.8pt;margin-bottom:.7mm}.bc2-block p{margin:0}.bc2-block ul{margin:1mm 0 0 4mm;padding-left:4mm}.bc2-block li{margin:.6mm 0}.bc2-source{margin-top:1.2mm!important;color:#536773;font-size:7.7pt}.bc2-options{background:#f7fbfd}.bc2-items{background:#fbfcfd}.bc2-small{margin-top:1mm!important;color:#687780;font-size:7.2pt;font-style:italic}.bc2-evidence{background:#f8fafb}",
       ".bc2-guidance,.bc2-next,.bc2-source-note,.bc2-compliant{padding:2.5mm 3mm;border:1px solid #d8e4ea;background:#f8fbfc;break-inside:avoid}.bc2-guidance p,.bc2-next p,.bc2-source-note p,.bc2-compliant p{margin:1mm 0 0}.bc2-next ol{margin:1mm 0 0 5mm;padding-left:4mm}.bc2-next li{margin:.7mm 0}.bc2-source-note{font-size:7.4pt;color:#536570;margin:4mm 0}",
       ".bc2-inline-photo-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3mm;margin-top:1.5mm}.bc2-inline-photo-grid figure{margin:0;border:1px solid #d7e2e7;border-radius:2mm;padding:1.5mm;background:#fff;break-inside:avoid;position:relative}.bc2-inline-photo-grid img{width:100%;height:58mm;object-fit:contain;background:#f5f7f8}.bc2-inline-photo-grid figcaption{margin-top:1mm;font-size:7.2pt;color:#52636d}.bc2-photo-exclude{margin-top:1.5mm;border:1px solid #c9dbe3;background:#fff;color:#36596b;border-radius:5px;padding:1.2mm 2mm;font-size:7pt;cursor:pointer}",
-      ".bc2-related-label{margin-top:1.5mm!important;font-weight:700;color:#3d5664}.bc2-editable[contenteditable]{outline:1px dashed transparent;border-radius:2px;transition:outline-color .15s,background .15s}.bc2-editable[contenteditable]:hover{outline-color:#80b9d4;background:#f4fbff}.bc2-editable[contenteditable]:focus{outline:2px solid #0d82d8;background:#fff;box-shadow:0 0 0 2px rgba(13,130,216,.08)}",
+      ".bc2-split-row{padding:1.2mm 2.7mm;border-bottom:1px solid #edf0f2}.bc2-split{border:1px solid #c9dbe3;background:#fff;color:#36596b;border-radius:5px;padding:1.2mm 2mm;font-size:8pt;cursor:pointer}.bc2-technical{font-size:8pt}.bc2-technical ul{margin-top:.5mm}.bc2-related-label{margin-top:1.5mm!important;font-weight:700;color:#3d5664}.bc2-editable[contenteditable]{outline:1px dashed transparent;border-radius:2px;transition:outline-color .15s,background .15s}.bc2-editable[contenteditable]:hover{outline-color:#80b9d4;background:#f4fbff}.bc2-editable[contenteditable]:focus{outline:2px solid #0d82d8;background:#fff;box-shadow:0 0 0 2px rgba(13,130,216,.08)}",
       "#bc2EditorBar{position:fixed;z-index:1000002;left:50%;top:10px;transform:translateX(-50%);display:flex;align-items:center;gap:8px;max-width:calc(100vw - 20px);padding:8px 10px;background:#0b3553;color:#fff;border-radius:12px;box-shadow:0 6px 22px rgba(0,0,0,.22);font:13px/1.25 Arial,sans-serif}#bc2EditorBar .bc2-editor-note{font-weight:700;margin-right:6px;white-space:nowrap}#bc2EditorBar button{border:0;border-radius:8px;padding:8px 11px;font-weight:700;cursor:pointer}#bc2EditorBar .bc2-print{background:#fff;color:#073158}#bc2EditorBar .bc2-reset{background:#dcedf6;color:#073158}#bc2EditorBar .bc2-close{background:#ffe7e5;color:#8b201b}",
       "@media screen{body.customer-report-v2 #customerReportV2Root{box-shadow:0 0 30px rgba(0,0,0,.12);margin-top:64px;margin-bottom:70px}.download-close-btn{display:none!important}}",
       "@media screen and (max-width:760px){#bc2EditorBar{width:calc(100% - 20px);justify-content:center;gap:4px;top:4px;padding:5px}#bc2EditorBar .bc2-editor-note{display:none}#bc2EditorBar button{font-size:12px;padding:6px}body.customer-report-v2 #customerReportV2Root{padding:4mm;overflow-wrap:anywhere;margin-top:76px}}",
       "@media print{#customerReportV2Root:not([data-archived]) .bc2-status{display:none!important}#customerReportV2Root:not([data-archived]) .bc2-draft-info{display:block!important}#customerReportV2Root:not([data-archived]) .bc2-outcome::before{content:'Draft';font-weight:bold}}",
-      "@media print{@page{size:A4;margin:8mm 9mm}body.customer-report-v2 #customerReportV2Root{display:block!important;max-width:none!important;margin:0!important;padding:0!important}body.customer-report-v2>.app-shell,body.customer-report-v2 .download-close-btn,#bc2EditorBar,.bc2-photo-exclude,.bc2-finding-remove,.bc2-add-finding-row{display:none!important}.bc2-editable[contenteditable]{outline:0!important;background:transparent!important;box-shadow:none!important}.bc2-finding{break-inside:auto}.bc2-finding-head,.bc2-block{break-inside:avoid}.bc2-inline-photo-grid img{height:56mm}}"
+      "@media print{@page{size:A4;margin:8mm 9mm}body.customer-report-v2 #customerReportV2Root{display:block!important;max-width:none!important;margin:0!important;padding:0!important}body.customer-report-v2>.app-shell,body.customer-report-v2 .download-close-btn,#bc2EditorBar,.bc2-photo-exclude,.bc2-finding-remove,.bc2-add-finding-row,.bc2-split-row{display:none!important}.bc2-editable[contenteditable]{outline:0!important;background:transparent!important;box-shadow:none!important}.bc2-finding{break-inside:auto}.bc2-finding-head,.bc2-block{break-inside:avoid}.bc2-inline-photo-grid img{height:56mm}}"
     ].join("\n");
     document.head.appendChild(style);
   }
@@ -493,7 +606,7 @@
     var data = window.gatherInspectionData();
     var allFindings = data.findings;
     var findings = filterClientFindings(allFindings);
-    var groups = groupClientFindings(findings);
+    var groups = groupClientFindings(findings, linkedFenceScopes(data));
     var photos = buildPhotoRegistry(data);
     var findingsHtml = renderFindings(groups, photos);
 
@@ -501,6 +614,9 @@
     root.id = "customerReportV2Root";
     root.setAttribute("aria-label", "Customer inspection findings and rectification guide");
     root.previewState = inspectionState(data);
+    root.splitGroupKeys = [];
+    root.reportGroups = groups;
+    root.reportPhotos = photos;
     var outcome = reportOutcome(data, groups, false);
     root.dataset.outcome = outcome;
     root.innerHTML = reportHeader(groups, outcome) + findingsHtml + renderFollowUps(allFindings, photos) + guidanceNote() + nextSteps(groups) + sourceNote();
@@ -555,8 +671,12 @@
     var data = window.gatherInspectionData();
     if (inspectionState(data) !== root.previewState) return null;
     var generated = root.querySelectorAll(".bc2-finding:not(.bc2-manual-finding)");
-    var groups = groupClientFindings(filterClientFindings(data.findings));
+    var groups = groupClientFindings(filterClientFindings(data.findings), linkedFenceScopes(data), root.splitGroupKeys);
     if (generated.length !== groups.length) return null;
+    // Verify the same deterministic partition and order, not just card count.
+    if (groups.some(function (group, index) {
+      return generated[index].getAttribute("data-report-group") !== group.key;
+    })) return null;
     var manual = root.querySelector(".bc2-manual-finding");
     setOutcome(root, reportOutcome(data, groups, manual));
     return data;
@@ -628,6 +748,40 @@
           return;
         }
 
+        var splitButton = event.target.closest(".bc2-split");
+        if (splitButton && root.contains(splitButton)) {
+          var groupedArticle = splitButton.closest(".bc2-finding");
+          var key = groupedArticle && groupedArticle.getAttribute("data-report-group");
+          var group = (root.reportGroups || []).find(function (entry) { return entry.key === key; });
+          if (!group || group.findings.length < 2 || !validatePreview(root)) return;
+          if (!window.confirm("Show these checks individually? Repair-option edits and photo exclusions on this item will reset. Other report items stay unchanged.")) return;
+          var data = window.gatherInspectionData();
+          var splitKeys = root.splitGroupKeys.concat(key);
+          var nextGroups = groupClientFindings(filterClientFindings(data.findings), linkedFenceScopes(data), splitKeys);
+          // Separate checks may interleave with other groups. Reorder only the
+          // generated cards; do not rebuild or discard edits on other items.
+          var existing = new Map(Array.from(root.querySelectorAll(".bc2-finding:not(.bc2-manual-finding)")).map(function (article) {
+            return [article.getAttribute("data-report-group"), article];
+          }));
+          var list = root.querySelector(".bc2-findings-list");
+          var manual = list.querySelector(".bc2-manual-finding");
+          groupedArticle.remove();
+          nextGroups.forEach(function (entry, index) {
+            var article = existing.get(entry.key);
+            if (!article) {
+              var template = document.createElement("template");
+              template.innerHTML = renderFindingGroup(entry, index, root.reportPhotos);
+              article = template.content.firstElementChild;
+              makeReportTextEditable(article);
+            }
+            list.insertBefore(article, manual || null);
+          });
+          root.splitGroupKeys = splitKeys;
+          root.reportGroups = nextGroups;
+          syncFindingControls(root);
+          return;
+        }
+
         var removeButton = event.target.closest(".bc2-finding-remove");
         if (removeButton && root.contains(removeButton)) {
           var article = removeButton.closest(".bc2-finding");
@@ -653,7 +807,7 @@
 
   function reportSnapshot(root, data) {
     var copy = root.cloneNode(true);
-    copy.querySelectorAll("button, .bc2-add-finding-row, .bc2-draft-info").forEach(function (el) { el.remove(); });
+    copy.querySelectorAll("button, .bc2-add-finding-row, .bc2-split-row, .bc2-draft-info").forEach(function (el) { el.remove(); });
     copy.querySelectorAll("[contenteditable]").forEach(function (el) {
       el.textContent = el.textContent;
       el.removeAttribute("contenteditable");
@@ -727,7 +881,7 @@
     var bar = document.createElement("div");
     bar.id = "bc2EditorBar";
     bar.innerHTML =
-      '<span class="bc2-editor-note">Edit repair options in preview</span>' +
+      '<span class="bc2-editor-note">Review grouped items &amp; edit fixes</span>' +
       '<button class="bc2-print" type="button">Print / Save PDF</button>' +
       '<button class="bc2-reset" type="button">Reset preview</button>' +
       '<button class="bc2-close" type="button">Close</button>';
