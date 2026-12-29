@@ -159,3 +159,101 @@ test("a stale empty finding list cannot turn failed answers or direct outdoor ac
   door.barrierDoorRoute = "Intervening compliant barrier";
   assert.equal(app.qldDecision(job).canPass,true);
 });
+
+test("review identifies exact questions, controllers and the correct repeated structure", () => {
+  const job = fixture();
+  const second = structuredClone(job.gateSections[0]);
+  job.gateSections[0].recordId = "gate-one";
+  second.recordId = "gate-two";
+  second.fields.gateSelfClosing = "";
+  job.gateSections.push(second);
+  const layout = JSON.parse(job.fields.barrierLayoutConfig);
+  layout.gates.push({...layout.gates[0],id:"c"});
+  job.fields.barrierLayoutConfig = JSON.stringify(layout);
+  const meta = JSON.parse(job.fields.barrierQuestionConfig);
+  meta.gates.c = {gapObserved:"Yes"};
+  job.fields.barrierQuestionConfig = JSON.stringify(meta);
+  job.fields.ownerName = "";
+  const result = app.qldDecision(job);
+  assert.equal(result.canFinalize, false);
+  const owner = result.issues.find(x => x.fields.includes("ownerName"));
+  assert.equal(owner.tab, "details");
+  const gate = result.issues.find(x => x.fields.includes("gateSelfClosing") && x.question);
+  assert.equal(gate.recordId, "gate-two");
+  assert.equal(gate.layoutId, "c");
+  assert.equal(gate.index, 1);
+  assert.equal(gate.tab, "gate");
+  assert.ok(result.progress.gate.total > result.progress.gate.completed);
+  second.fields.gateSelfClosing = "Pass";
+  job.fields.ownerName = "Test";
+  assert.equal(app.qldDecision(job).canPass, true);
+  meta.gates.c.gapObserved = "";
+  job.fields.barrierQuestionConfig = JSON.stringify(meta);
+  assert.ok(app.qldDecision(job).issues.some(x => x.fields.includes("@gapObserved") && x.recordId === "gate-two"));
+});
+
+test("missing CPR sign has one applicable failure and does not rewrite old answers or evidence", () => {
+  const job = fixture();
+  Object.assign(job.fields, {cprSignPresentSafety:"Fail",cprSignVisible:"Fail",cprSignWeatherproof:"",cprSignMinimumSize:"Fail",cprSignContentCompliant:""});
+  job.findings = ["cprSignPresentSafety","cprSignVisible","cprSignMinimumSize"].map(fieldName => ({status:"fail", fieldName}));
+  job.photos = {"cpr-sign":[{url:"https://example.invalid/example.jpg"}]};
+  const before = JSON.stringify(job);
+  const proposed = app.qldDecision(job);
+  assert.equal(proposed.canPass, false);
+  assert.deepEqual([...proposed.failures.map(f => f.fieldName)], ["cprSignPresentSafety"]);
+  assert.equal(JSON.stringify(job), before);
+  assert.ok(!proposed.issues.some(i => i.fields.includes("cprSignVisible") || i.fields.includes("cprSignWeatherproof")));
+  Object.assign(job.fields,{overallInspectionResult:"Fail",certificateReadyToIssue:"No",nonconformityNoticeRequired:"Yes"});
+  const failed = app.qldDecision(job);
+  assert.equal(failed.canFinalize, true);
+  assert.equal(failed.progress.safety.completed, failed.progress.safety.total);
+  job.fields.cprSignPresentSafety = "Pass";
+  assert.equal(app.qldDecision(job).canFinalize, false);
+  assert.ok(app.qldDecision(job).issues.some(i => i.fields.includes("cprSignWeatherproof")));
+});
+
+test("each additional pool has its own CPR applicability and record identity", () => {
+  const job = fixture();
+  Object.assign(job.fields,{multiplePools:"Yes",poolCount:"3",overallInspectionResult:"Fail",certificateReadyToIssue:"No",nonconformityNoticeRequired:"Yes"});
+  const pool = {otherPoolName:"Spa",otherPoolRecord:"Run 2",otherPoolBarrier:"Pass",otherPoolSignPresentSafety:"Fail",otherPoolSignVisible:"Fail"};
+  job.otherPoolSections = [
+    {recordId:"spa-one",fields:pool},
+    {recordId:"spa-two",fields:{...pool,otherPoolName:"Second spa",otherPoolSignPresentSafety:"Pass",otherPoolSignVisible:"Fail",otherPoolSignWeatherproof:"Pass",otherPoolSignMinimumSize:"Pass",otherPoolSignContentCompliant:"Pass"}}
+  ];
+  job.findings = [
+    {status:"fail",fieldName:"otherPoolSignPresentSafety",reportGroupKey:"structure:otherPool:spa-one"},
+    {status:"fail",fieldName:"otherPoolSignVisible",reportGroupKey:"structure:otherPool:spa-one"},
+    {status:"fail",fieldName:"otherPoolSignVisible",reportGroupKey:"structure:otherPool:spa-two"}
+  ];
+  const result = app.qldDecision(job);
+  assert.equal(result.canFinalize, true);
+  assert.deepEqual([...result.failures.map(f => f.reportGroupKey)], ["structure:otherPool:spa-one","structure:otherPool:spa-two"]);
+  job.otherPoolSections[1].fields.otherPoolSignMinimumSize = "";
+  const problem = app.qldDecision(job).issues.find(i => i.fields.includes("otherPoolSignMinimumSize"));
+  assert.equal(problem.recordId,"spa-two");
+});
+
+test("conditional gate, window, door and temporary-fencing questions don't force unrelated answers", () => {
+  const job = fixture();
+  delete job.gateSections[0].fields.gateLatchShielded;
+  const layout = JSON.parse(job.fields.barrierLayoutConfig);
+  layout.components.windows = layout.components.doors = true;
+  job.fields.barrierLayoutConfig = JSON.stringify(layout);
+  job.barrierWindowSections = [{fields:{barrierWindowLocation:"Window",barrierWindowMethod:"Restricted opening",barrierWindowOpeningRestricted:"Pass",barrierWindowCompliant:"Pass"}}];
+  job.barrierDoorSections = [{fields:{barrierDoorLocation:"Wall",barrierDoorType:"Building wall",barrierDoorRoute:"Wall without opening",barrierDoorCompliant:"Pass"}}];
+  job.temporaryFenceSections = [{fields:{temporaryFencingPresent:"N/A",buildingWorkAffectingBarrier:"N/A",barrierNotAlteredUnsafely:"Pass"}}];
+  assert.equal(app.qldDecision(job).canPass,true);
+  job.barrierWindowSections[0].fields.barrierWindowMethod = "Fixed screen or bars";
+  assert.equal(app.qldDecision(job).canPass,false);
+  assert.ok(app.qldDecision(job).issues.some(i => i.fields.includes("barrierWindowScreenBarsMeshFixed")));
+  job.gateSections[0].fields.gateLatchPath = "Shielded release";
+  assert.ok(app.qldDecision(job).issues.some(i => i.fields.includes("gateLatchShielded")));
+});
+
+test("a mismatched cached physical module cannot allow a final guide", () => {
+  const version = app.qldPhysicalReviewVersion;
+  try {
+    app.qldPhysicalReviewVersion = undefined;
+    assert.equal(app.qldDecision(fixture()).canPass,false);
+  } finally { app.qldPhysicalReviewVersion = version; }
+});

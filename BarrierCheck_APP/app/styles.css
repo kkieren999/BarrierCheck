@@ -3288,3 +3288,26 @@ body.profile-required .settings-card {
 .qld-task { margin: 8px 0 0; font-size: .86rem; color: #704108; overflow-wrap: anywhere; }
 .finding-followup { border-color: #c9ad73; }
 .finding-followup .finding-number { background: #916513; }
+
+/* Summary links and applicable inspection progress. Keep existing report styles. */
+.qld-sign-child[hidden], .qld-tab-count[hidden] { display: none !important; }
+.qld-sign-status { display: block; line-height: 1.35; color: #8b3319; font-weight: 600; }
+.qld-sign-status:empty { display: none; }
+.qld-review .qld-review-list { list-style: none; padding: 0; margin: .7rem 0 1.2rem; display: grid; gap: 8px; }
+.qld-review-list li { margin: 0; }
+.qld-review-item { width: 100%; display: grid; gap: 5px; padding: 13px; background: #fff; border: 1px solid #e6c6b6; border-radius: 12px; text-align: left; color: #253746; font: inherit; line-height: 1.4; overflow-wrap: anywhere; }
+button.qld-review-item { cursor: pointer; }
+.qld-review-item-title { font-weight: 800; }
+.qld-review-item-message { font-size: .84rem; color: #4b5964; }
+.qld-review-item-link { font-size: .85rem; color: #075d9b; font-weight: 800; }
+.qld-review-target { outline: 3px solid #1684c1 !important; outline-offset: 3px; scroll-margin-block: 110px 210px; }
+button.summary-completion-row { width: 100%; cursor: pointer; font: inherit; color: inherit; text-align: left; min-height: 48px; }
+.summary-completion-row small { display: block; color: var(--muted); font-size: .75rem; font-weight: 600; }
+.inspection-bottom-nav .qld-tab-count { display: block; font-size: .6rem; line-height: 1; font-weight: 750; white-space: nowrap; opacity: .86; }
+.inspection-bottom-nav .qld-tab-count.qld-complete { font-weight: 900; }
+@media (max-width: 400px) {
+  .qld-review-item { padding: 10px; }
+  .inspection-bottom-nav .qld-tab-count { font-size: .58rem; }
+}
+
+.qld-stale-review::after { content: "Previous entry — review or clear if no longer applicable."; display: block; color: #8b3319; font-size: .75rem; line-height: 1.3; }

@@ -50,7 +50,7 @@ test("one rule per field, same online and embedded bank, reachable dropdown trig
   for (const [, name, options] of html.matchAll(/<select [^>]*name="(\w+)"[^>]*>([\s\S]*?)<\/select>/g)) {
     const rule = ctx.getComplianceRuleForField(name);
     if (rule?.field === "*") continue;
-    const values = [...options.matchAll(/<option[^>]*>([^<]+)<\/option>/g)].map(m => m[1].trim());
+    const values = [...options.matchAll(/<option([^>]*)>([^<]*)<\/option>/g)].map(m => (m[1].match(/\bvalue="([^"]*)"/)?.[1] ?? m[2]).trim());
     assert.ok(rule.triggerValues.some(v => values.includes(v)), name + " has no reachable trigger");
   }
 });

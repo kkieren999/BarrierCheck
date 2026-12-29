@@ -6,15 +6,8 @@
   const answered = value => value != null && String(value).trim() !== "";
   const assessed = value => value === "Pass" || value === "Fail";
   const binary = value => value === "Yes" || value === "No";
-  const complete = (fields, names) => names.every(key => answered(fields[key]));
-  const evaluated = (fields, names) => names.every(key => assessed(fields[key]));
   const validMeasure = value => answered(value) && Number.isFinite(+value) && +value >= 0;
-  const checked = (fields, names) => names.every(name => fields[name] === true);
   const cpr = ["PresentSafety", "Visible", "Weatherproof", "MinimumSize", "ContentCompliant"];
-
-  function signChecked(fields, prefix) {
-    return fields[prefix + cpr[0]] === "Fail" || evaluated(fields, cpr.map(key => prefix + key));
-  }
 
   function otherPoolTemplate(number) {
     function choice(name, label) {
@@ -26,7 +19,7 @@
       '<label class="field"><span>Pool or spa identifier and location</span><input data-save name="otherPoolName"></label>' +
       '<label class="field"><span>Barrier runs or full inspection reference</span><input data-save name="otherPoolRecord"></label>' +
       choice("otherPoolBarrier", "All applicable barrier checks completed and compliant") +
-      choice("otherPoolSignPresentSafety", "Sign at barrier or near pool") +
+      '<label class="field"><span>CPR sign at barrier or near pool</span><select data-save name="otherPoolSignPresentSafety"><option value=""></option><option value="Pass">Present (Pass)</option><option value="Fail">Missing (Fail)</option></select></label>' +
       choice("otherPoolSignVisible", "Conspicuous and easily visible") +
       choice("otherPoolSignWeatherproof", "Legible, durable and weatherproof") +
       choice("otherPoolSignMinimumSize", "At least 300 mm × 300 mm") +
@@ -50,188 +43,352 @@
     refreshQldWorkflow();
   };
 
-  function scopeGaps(data, gaps) {
-    const f = data.fields || {};
-    if (!date(f.inspectionDate)) gaps.push("Enter a valid inspection date.");
-    if (!complete(f, ["lotPlan", "poolIdentifier"]) || !["Indoor", "Outdoor"].includes(f.poolSetting))
-      gaps.push("Identify the property, pool or spa and indoor or outdoor setting.");
-    if ((f.poolType === "Indoor pool" && f.poolSetting !== "Indoor") ||
-        (f.poolType === "Outdoor pool" && f.poolSetting !== "Outdoor"))
-      gaps.push("Resolve the conflict between pool type and setting.");
-    if (!binary(f.sharedPool) || !binary(f.multiplePools) ||
-        !["sharedStatusConfirmed", "poolTypeConfirmed", "holds300mmWater", "regulatedPool", "regulatedLand"].every(key => f[key] === "Yes"))
-      gaps.push("Resolve classification and confirm that the regulated pool assessment applies.");
-    if (!checked(f, ["relevantFactsObtained", "approvalsExemptionsChecked"]) ||
-        !answered(f.assessmentBasis) || f.assessmentBasis === "Enquiries pending")
-      gaps.push("Complete the relevant facts, approvals and assessment basis checks.");
-    if (f.assessmentBasis && f.assessmentBasis !== "Standard requirements" && !answered(f.approvalReference))
-      gaps.push("Document enquiries, approval reference, conditions and checks affected.");
-    const extra = data.otherPoolSections || [];
-    if (f.multiplePools === "Yes") {
-      if (!extra.length || Number(f.poolCount) !== extra.length + 1)
-        gaps.push("Enter the total pool count and assess every additional pool and spa on this lot.");
-    } else if (extra.length || (answered(f.poolCount) && +f.poolCount !== 1)) {
-      gaps.push("Reconcile the pool count and additional pool records with the classification.");
+  // Review checks are derived from the saved snapshot, never from current DOM.
+  // Each also describes its destination in the editor. Record identity is
+  // retained when names repeat, and legacy snapshots fall back to their index.
+  const labels = {details: "Details", barrier: "Barrier", climbability: "NCZ", gate: "Gates", safety: "Safety"};
+  const collections = {
+    otherPoolSections: ["details", "Additional pool"], fenceSections: ["barrier", "Fence"],
+    climbabilitySections: ["climbability", "NCZ"], gateSections: ["gate", "Gate"],
+    balconySections: ["barrier", "Balcony"], retainingWallSections: ["barrier", "Retaining wall"],
+    boundarySections: ["barrier", "Boundary"], waterBarrierSections: ["barrier", "Water barrier"],
+    specialPoolFeatureSections: ["barrier", "Special feature"], barrierWindowSections: ["barrier", "Window"],
+    barrierDoorSections: ["barrier", "Door / building access"], temporaryFenceSections: ["safety", "Temporary fence"],
+    decommissionedPoolSections: ["safety", "Decommissioned pool"], referralSections: ["safety", "Referral"]
+  };
+  const parse = value => { try { return JSON.parse(value || "{}") || {}; } catch (_) { return {}; } };
+  const list = names => typeof names === "string" ? names.split(" ").filter(Boolean) : names;
+  const human = name => name.replace(/^@/, "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, c => c.toUpperCase());
+  const sectionFields = (data, key, i) => (data[key] || [])[i]?.fields || {};
+  const filled = value => typeof value === "boolean" ? value : answered(value);
+  const validChoice = choices => v => choices.includes(v);
+
+  function checkFactory(data, tab, checks) {
+    const layout = parse((data.fields || {}).barrierLayoutConfig);
+    function add(ok, fields, message, collection, index, options = {}) {
+      fields = list(fields || []);
+      const record = collection && (data[collection] || [])[index];
+      const run = collection === "gateSections" ? (Array.isArray(layout.gates) ? layout.gates : [])[index] :
+        ["fenceSections", "climbabilitySections"].includes(collection) ? (Array.isArray(layout.fences) ? layout.fences : [])[index] : null;
+      checks.push({
+        ok: !!ok, tab, collection, index, fields, message: message || "Complete " + human(fields[0] || "check") + ".",
+        label: collection ? collections[collection][1] + " " + (index + 1) : labels[tab],
+        recordId: record?.recordId || "", layoutId: run?.id || "",
+        ...options
+      });
     }
+    const required = (values, names, predicate = filled, collection, index) => {
+      for (const field of list(names)) add(predicate(values[field]), [field], "", collection, index, { question: true });
+    };
+    return {add, required};
+  }
+
+  function signChecks(f, prefix, require, collection, index) {
+    require(f, prefix + cpr[0], assessed, collection, index);
+    if (f[prefix + cpr[0]] === "Pass")
+      require(f, cpr.slice(1).map(key => prefix + key), assessed, collection, index);
+  }
+
+  // Explicit CPR absence makes the subsidiary attributes inapplicable, but is
+  // itself a failed check. Preserve old saved values/attachments; don't report
+  // them as additional defects. Historical archived reports are not rewritten.
+  function signFieldApplicable(fields, name) {
+    for (const prefix of ["cprSign", "otherPoolSign"]) {
+      if (cpr.slice(1).some(key => prefix + key === name)) return fields[prefix + cpr[0]] === "Pass";
+    }
+    return true;
+  }
+
+  function scopeChecks(data, check) {
+    const {add, required} = check;
+    const f = data.fields || {};
+    required(f, "inspectorName ownerName propertyAddress inspectionType inspectionPurpose poolType lotPlan poolIdentifier weatherVisibility siteAccessCondition");
+    required(f, "inspectionDate", v => !!date(v));
+    required(f, "poolSetting", validChoice(["Indoor", "Outdoor"]));
+    add(!((f.poolType === "Indoor pool" && f.poolSetting !== "Indoor") ||
+      (f.poolType === "Outdoor pool" && f.poolSetting !== "Outdoor")),
+      ["poolSetting", "poolType"], "Resolve the conflict between pool type and setting.");
+    required(f, "sharedPool multiplePools", binary);
+    required(f, "sharedStatusConfirmed poolTypeConfirmed holds300mmWater regulatedPool regulatedLand", v => v === "Yes");
+    required(f, "relevantFactsObtained approvalsExemptionsChecked", v => v === true);
+    required(f, "assessmentBasis", v => answered(v) && v !== "Enquiries pending");
+    if (f.assessmentBasis && f.assessmentBasis !== "Standard requirements")
+      required(f, "approvalReference");
+    const extra = data.otherPoolSections || [];
+    if (f.multiplePools === "Yes")
+      add(extra.length > 0 && Number(f.poolCount) === extra.length + 1, ["poolCount", "#addOtherPool"], "Enter the total pool count and assess every additional pool and spa on this lot.");
+    else add(!extra.length && (!answered(f.poolCount) || +f.poolCount === 1), ["multiplePools", "poolCount"], "Reconcile the pool count and additional pool records with the classification.");
     const names = new Set([String(f.poolIdentifier || "").trim().toLowerCase()]);
     extra.forEach(({fields: pool = {}}, i) => {
       const name = String(pool.otherPoolName || "").trim().toLowerCase();
-      if (!name || names.has(name) || !answered(pool.otherPoolRecord) ||
-          !assessed(pool.otherPoolBarrier) || !signChecked(pool, "otherPoolSign"))
-        gaps.push("Additional pool " + (i + 1) + " needs a unique location, inspection reference, barrier and CPR checks.");
+      add(!!name && !names.has(name), ["otherPoolName"], "Record a unique location or identifier.", "otherPoolSections", i);
       names.add(name);
+      required(pool, "otherPoolRecord", filled, "otherPoolSections", i);
+      required(pool, "otherPoolBarrier", assessed, "otherPoolSections", i);
+      signChecks(pool, "otherPoolSign", required, "otherPoolSections", i);
     });
   }
 
-  // Each declared component needs at least one real assessment. Retain and
-  // validate any existing cards even if a legacy record has an unchecked box.
   const components = [
-    ["balcony", "balconySections", "Balcony", ["balconyLocation", "balconyType"], ["balconyAccessControlled", "balconyBarrierCompliant"]],
-    ["retaining", "retainingWallSections", "Retaining wall", ["retainingWallLocation", "retainingWallType"], ["retainingWallCompliant"]],
-    ["boundary", "boundarySections", "Boundary fence", ["boundaryLocation", "boundarySide", "boundaryFenceType", "boundaryFenceHeight", "boundaryNeighbourSideClear"], ["boundaryCompliant"]],
-    ["water", "waterBarrierSections", "Water barrier", ["waterBarrierLocation", "waterBarrierType", "waterBarrierDepth"], ["waterBarrierCompliant"]],
-    ["special", "specialPoolFeatureSections", "Special pool feature", ["specialPoolFeatureLocation", "specialPoolFeatureType"], []],
-    ["windows", "barrierWindowSections", "Window", ["barrierWindowLocation", "barrierWindowMethod", "barrierWindowOpeningRestricted", "barrierWindowScreenBarsMeshFixed", "barrierWindowFixingsRequireTools"], ["barrierWindowCompliant"]],
-    ["doors", "barrierDoorSections", "Door or building access", ["barrierDoorLocation", "barrierDoorType", "barrierDoorRoute", "barrierDoorSelfClosing", "barrierDoorSelfLatching", "barrierDoorFireExitSafe"], ["barrierDoorCompliant"]]
+    ["balcony", "balconySections", "balconyLocation balconyType", "balconyAccessControlled balconyBarrierCompliant"],
+    ["retaining", "retainingWallSections", "retainingWallLocation retainingWallType", "retainingWallCompliant"],
+    ["boundary", "boundarySections", "boundaryLocation boundarySide boundaryFenceType boundaryFenceHeight", "boundaryCompliant"],
+    ["water", "waterBarrierSections", "waterBarrierLocation waterBarrierType", "waterBarrierCompliant"],
+    ["special", "specialPoolFeatureSections", "specialPoolFeatureLocation specialPoolFeatureType", ""],
+    ["windows", "barrierWindowSections", "barrierWindowLocation barrierWindowMethod", "barrierWindowCompliant"],
+    ["doors", "barrierDoorSections", "barrierDoorLocation barrierDoorType barrierDoorRoute", "barrierDoorCompliant"]
   ];
 
-  function barrierGaps(data, gaps) {
+  function barrierChecks(data, check) {
+    const {add, required} = check;
     const f = data.fields || {};
-    let layout;
-    try { layout = JSON.parse(f.barrierLayoutConfig); } catch (_) { /* incomplete layout */ }
-    if (!layout || !Array.isArray(layout.fences) || !Array.isArray(layout.gates)) {
-      gaps.push("Map the enclosure, fence runs and gates.");
-      return;
-    }
-    if (!answered(f.barrierLocation) || (f.barrierLocation === "Other / Custom" && !answered(f.barrierLocationCustom)) ||
-        !evaluated(f, ["barrierSurroundsPool", "buildingAccessControlled", "neighbourAccessControlled", "poolAreaFreeOfUnrelatedStructures"]))
-      gaps.push("Complete the overall enclosure, building, neighbour and pool-area checks.");
+    const layout = parse(f.barrierLayoutConfig);
+    const cfg = parse(f.barrierQuestionConfig);
+    const fences = Array.isArray(layout.fences) ? layout.fences : [];
+    const gates = Array.isArray(layout.gates) ? layout.gates : [];
+    add(!!layout.configuration, ["#streamlineBarrierConfiguration"], "Select the barrier configuration.");
+    add(fences.length > 0, ["#streamlineAddFence"], "Map each fence run.");
+    add(gates.length > 0, ["#streamlineAddGate"], "Map each gate.");
+    required(f, "barrierLocation");
+    if (f.barrierLocation === "Other / Custom") required(f, "barrierLocationCustom");
+    required(f, "barrierSurroundsPool buildingAccessControlled neighbourAccessControlled poolAreaFreeOfUnrelatedStructures", assessed);
     const selected = layout.components || {};
-    if (!layout.fences.length || !layout.gates.length || !layout.configuration)
-      gaps.push("Complete the barrier configuration and identify each fence and gate.");
-    const structures = layout.fences.concat(layout.gates);
-    if (new Set(structures.map(s => s.id)).size !== structures.length ||
-        structures.some(s => !s.id || ((!s.location || s.location === "Other / Custom") && !answered(s.customName))))
-      gaps.push("Give every run and gate a location or name in the overview and resolve any duplicate record IDs.");
-    if ((layout.configuration === "Pool fence + boundary fence" || selected.boundary) &&
-        !layout.fences.some(run => run.role === "Boundary fence"))
-      gaps.push("Set the matching run to Boundary fence in the overview.");
-    if (layout.configuration === "Pool fence + building" && !selected.doors && !selected.windows)
-      gaps.push("Record how the building forms part of the barrier using the door, wall or window checks.");
-    if (f.poolType === "Above-ground pool" && !selected.special)
-      gaps.push("Select and assess the above-ground feature in the barrier layout.");
+    const ids = new Set();
+    for (const [kind, runs] of [["fenceSections", fences], ["gateSections", gates]]) {
+      runs.forEach((run, i) => {
+        const validId = !!run.id && !ids.has(run.id);
+        ids.add(run.id);
+        add(validId, ["@location"], "Review the layout record identity (missing or duplicate ID).", kind, i, {tab:"barrier"});
+        add(!!run.location && run.location !== "Other / Custom" || answered(run.customName),
+          [run.location === "Other / Custom" ? "@customName" : "@location"], "Enter the run or gate location/name in Barrier Overview.", kind, i, {tab:"barrier"});
+      });
+    }
+    if (layout.configuration === "Pool fence + boundary fence" || selected.boundary)
+      add(fences.some(run => run.role === "Boundary fence"), ["#streamlineFenceEditors"], "Set the matching run to Boundary fence in Barrier Overview.");
+    if (layout.configuration === "Pool fence + building")
+      add(selected.doors || selected.windows, ["@component:doors", "@component:windows"], "Select how the building forms part of the barrier.");
+    if (f.poolType === "Above-ground pool")
+      add(selected.special, ["@component:special"], "Select and assess the above-ground feature in the barrier layout.");
+    add((data.fenceSections || []).length === fences.length && fences.length > 0,
+      ["#streamlineFenceEditors"], "Reconcile the fence assessments with the layout.");
+    fences.forEach((run, i) => {
+      const meta = cfg.fences?.[run.id] || {};
+      add(answered(meta.materialType), ["@materialType"], "Select fence material/type in Barrier Overview.", "fenceSections", i);
+      add(assessed(meta.finishSafe), ["@finishSafe"], "Assess fence material/finish in Barrier Overview.", "fenceSections", i);
+      add(binary(meta.groundOpeningObserved), ["@groundOpeningObserved"], "Confirm whether an opening below the barrier is observed.", "fenceSections", i);
+    });
     (data.fenceSections || []).forEach(({fields: run = {}}, i) => {
-      if (!evaluated(run, ["fenceGaps", "fenceStrengthRigid", "fenceFixingsSecure", "fenceMaterialFinishSafe", "fenceProjectionsCompliant"]))
-        gaps.push("Fence " + (i + 1) + " needs opening, finish, projection, strength and fixing checks.");
+      required(run, "fenceGaps fenceStrengthRigid fenceFixingsSecure fenceProjectionsCompliant", assessed, "fenceSections", i);
+      required(run, "fenceHeight fenceGroundClearance", validMeasure, "fenceSections", i);
+      add(answered(run.fenceLocation), ["@location"], "Identify this fence run in Barrier Overview.", "fenceSections", i);
+      add(answered(run.fenceType), ["@materialType"], "Select fence material/type in Barrier Overview.", "fenceSections", i);
+      add(assessed(run.fenceMaterialFinishSafe), ["@finishSafe"], "Assess fence material/finish in Barrier Overview.", "fenceSections", i);
     });
     const exception = f.assessmentBasis && !["Standard requirements", "Enquiries pending"].includes(f.assessmentBasis) && answered(f.approvalReference);
-    for (const [key, id, label, required, results] of components) {
-      const entries = data[id] || [];
-      if (selected[key] && !entries.length) gaps.push(label + " selected. Add the assessment under Additional Barrier Components.");
-      if (!selected[key] && entries.length) gaps.push("Reconcile the recorded " + label.toLowerCase() + " with the layout.");
+    for (const [key, collection, names, results] of components) {
+      const entries = data[collection] || [];
+      const label = collections[collection][1];
+      if (selected[key]) add(!!entries.length, ["@add:" + collection], label + " selected. Add the assessment under Additional Barrier Components.");
+      if (entries.length) add(!!selected[key], ["@component:" + key], "Reconcile the recorded " + label.toLowerCase() + " with the layout.");
       entries.forEach(({fields: item = {}}, i) => {
-        const prefix = label + " " + (i + 1);
-        if (!complete(item, required) || !evaluated(item, results)) gaps.push(prefix + " needs its location and applicable checks.");
-        if (key === "balcony" && item.balconyHeightAssessed !== "Yes") gaps.push(prefix + " needs a height or drop assessment.");
-        if (key === "retaining" && (!validMeasure(item.retainingWallHeight) || !validMeasure(item.retainingWallDistance)))
-          gaps.push(prefix + " needs valid height and distance measurements.");
+        const req = (fields, predicate = filled) => required(item, fields, predicate, collection, i);
+        const review = (ok, fields, message, options) => add(ok, fields, message, collection, i, options);
+        req(names);
+        req(results, assessed);
+        if (key === "balcony") req("balconyHeightAssessed", v => v === "Yes");
+        if (key === "retaining") req("retainingWallHeight retainingWallDistance", validMeasure);
+        if (key === "boundary") {
+          // The physical check below determines whether the neighbour side applies.
+          const nczIndex = fences.findIndex(run => run.id === item.boundaryRunId);
+          const ncz = sectionFields(data, "climbabilitySections", nczIndex);
+          if (!ncz.nczSideOfBarrier || (ncz.nczSideOfBarrier === "Outside pool area" && !ncz.nczMeshException))
+            req("boundaryNeighbourSideClear", assessed);
+        }
         if (key === "windows") {
           const method = item.barrierWindowMethod;
-          if ((method === "Fixed screen or bars" && !evaluated(item, ["barrierWindowScreenBarsMeshFixed", "barrierWindowFixingsRequireTools"])) ||
-              (method === "Restricted opening" && !assessed(item.barrierWindowOpeningRestricted)) ||
-              (method === "Height and clearances" && !answered(item.barrierWindowComments)) ||
-              (method === "Documented exception" && !exception)) gaps.push(prefix + " needs the checks, measurements or approval for the selected protection.");
+          review(["Restricted opening","Fixed screen or bars","Height and clearances","Documented exception","Fail"].includes(method),
+            ["barrierWindowMethod"], "Select the assessed window protection.");
+          if (method === "Fixed screen or bars") req("barrierWindowScreenBarsMeshFixed barrierWindowFixingsRequireTools", assessed);
+          if (method === "Restricted opening") req("barrierWindowOpeningRestricted", assessed);
+          if (method === "Height and clearances") req("barrierWindowComments");
+          if (method === "Documented exception") review(exception, ["approvalReference"], "Document the approval or exception in Details.", {tab:"details", collection:undefined, index:undefined, recordId:"", layoutId:""});
         }
         if (key === "doors") {
           const path = item.barrierDoorRoute;
-          if ((path === "Indoor child-resistant doorset" && (f.poolSetting !== "Indoor" ||
-              !evaluated(item, ["barrierDoorSelfClosing", "barrierDoorSelfLatching"]) || ["Pet door", "Building wall"].includes(item.barrierDoorType))) ||
-              (path === "Wall without opening" && item.barrierDoorType !== "Building wall") ||
-              (path === "Documented exception" && !exception) ||
-              (["Intervening compliant barrier", "Qualifying open-sided area", "Indoor child-resistant doorset"].includes(path) && !answered(item.barrierDoorComments)))
-            gaps.push(prefix + " needs a matching access route and evidence in comments or the approval record.");
+          review(["Fail","Intervening compliant barrier","Indoor child-resistant doorset","Qualifying open-sided area","Wall without opening","Documented exception"].includes(path),
+            ["barrierDoorRoute"], "Select the assessed building access route.");
+          if (path === "Indoor child-resistant doorset") {
+            review(f.poolSetting === "Indoor" && !["Pet door", "Building wall"].includes(item.barrierDoorType),
+              ["barrierDoorRoute", "barrierDoorType"], "Select a matching route for the recorded pool setting and access type.");
+            req("barrierDoorSelfClosing barrierDoorSelfLatching", assessed);
+          }
+          if (path !== "Wall without opening") req("barrierDoorFireExitSafe");
+          if (path === "Wall without opening") review(item.barrierDoorType === "Building wall", ["barrierDoorType"], "Confirm this is a wall without an opening.");
+          if (path === "Documented exception") review(exception, ["approvalReference"], "Document the approval or exception in Details.", {tab:"details", collection:undefined, index:undefined, recordId:"", layoutId:""});
+          if (["Intervening compliant barrier", "Qualifying open-sided area", "Indoor child-resistant doorset"].includes(path)) req("barrierDoorComments");
         }
       });
     }
   }
 
-  function sectionGaps(data, key) {
-    const gaps = [];
-    const f = data.fields || {};
-    if (key === "details") scopeGaps(data, gaps);
-    if (key === "barrier") barrierGaps(data, gaps);
-    if (key === "safety") {
-      if (!signChecked(f, "cprSign")) gaps.push("Record whether a CPR sign is present and assess each sign requirement.");
-      if (!binary(f.extremeDanger)) gaps.push("Assess extreme danger to young children.");
-      if (f.extremeDanger === "Yes" && !answered(f.dangerRecord)) gaps.push("Record urgent council notification, including the location.");
-      if (!answered(f.finalInspectionNotes)) gaps.push("Document the reasons for your decision under Inspection Outcome.");
-    }
-    if (key !== "details") {
-      if (!window.qldPhysicalGaps) gaps.push("Physical checks unavailable. Reload before finalising.");
-      else gaps.push(...window.qldPhysicalGaps(data, key));
-    }
-    return gaps;
+  function nczChecks(data, check) {
+    const {add, required} = check;
+    const fields = data.fields || {};
+    const layout = parse(fields.barrierLayoutConfig);
+    const runs = Array.isArray(layout.fences) ? layout.fences : [];
+    const cfg = parse(fields.barrierQuestionConfig);
+    const sections = data.climbabilitySections || [];
+    add(runs.length > 0 && sections.length === runs.length, ["#streamlineFenceEditors"], "Reconcile the NCZ assessments with the fence layout.", undefined, undefined, {tab:"barrier"});
+    sections.forEach(({fields: f = {}}, i) => {
+      const meta = cfg.fences?.[runs[i]?.id] || {};
+      add(answered(f.nczLocation), ["@location"], "Identify the matching fence in Barrier Overview.", "climbabilitySections", i, {tab:"barrier"});
+      required(f, "nczSideOfBarrier nczCorrectSide", filled, "climbabilitySections", i);
+      add(binary(meta.nczClimbables), ["@nczClimbables"], "Confirm whether potential climbable features are present.", "climbabilitySections", i);
+      if (meta.nczClimbables === "Yes")
+        required(f, "nczVegetationNonClimbable nczObjectsRemoved stepsLedgesRaisedAreasClear tapsPowerOutletsAssessed raisedGardenBedsAssessed", filled, "climbabilitySections", i);
+      required(f, "nczCompliant", assessed, "climbabilitySections", i);
+      if (!f.nczMeshException) required(f, "ncz900Provided nczNoHandholdsFootholds nczProjectionsIndentationsCompliant", assessed, "climbabilitySections", i);
+    });
   }
 
-  // Reject stale snapshots that claim a pass after a checklist edit, even
-  // when an old findings array has not yet been recomputed by the form.
-  function checkEvidence(data, gaps) {
-    const groups = window.getAllDynamicSections(data);
-    if (window.qldPhotoConflict) {
-      const conflict = (photos, recordId) => Array.isArray(photos) &&
-        photos.some(photo => window.qldPhotoConflict(photo, data, recordId));
-      if (groups.some(section => conflict(section.photos, section.recordId)) ||
-          Object.values(data.photos || {}).some(photos => conflict(photos))) {
-        gaps.push("Check photo ownership, inspection stamps and component IDs. Conflicting evidence is excluded from the guide.");
+  function gateChecks(data, check) {
+    const {add, required} = check;
+    const f = data.fields || {};
+    const layout = parse(f.barrierLayoutConfig);
+    const runs = Array.isArray(layout.gates) ? layout.gates : [];
+    const cfg = parse(f.barrierQuestionConfig);
+    const sections = data.gateSections || [];
+    add(runs.length > 0 && sections.length === runs.length, ["#streamlineGateEditors"], "Reconcile the gate assessments with the layout.", undefined, undefined, {tab:"barrier"});
+    sections.forEach(({fields: gate = {}}, i) => {
+      const meta = cfg.gates?.[runs[i]?.id] || {};
+      add(answered(gate.gateLocation), ["@location"], "Identify this gate in Barrier Overview.", "gateSections", i, {tab:"barrier"});
+      required(gate, "gateType", filled, "gateSections", i);
+      add(binary(meta.gapObserved), ["@gapObserved"], "Confirm whether an opening below the gate is observed.", "gateSections", i);
+      required(gate, "gateSwingsAway gateSelfClosing gateSelfLatching gateClosesFromAnyPosition gateLatchPreventsReopening gateFullArc gateCannotBeProppedOpen gateGapUnderCompliant gateLatchHeightCompliant gateLatchReachThroughGaps gateHardwareSecure gateTestArc", assessed, "gateSections", i);
+      required(gate, "gateHingesSafe", filled, "gateSections", i);
+      if (gate.gateLatchPath === "Shielded release") required(gate, "gateLatchShielded", assessed, "gateSections", i);
+    });
+  }
+
+  function safetyChecks(data, check) {
+    const {required} = check;
+    const f = data.fields || {};
+    signChecks(f, "cprSign", required);
+    required(f, "extremeDanger", binary);
+    if (f.extremeDanger === "Yes") required(f, "dangerRecord");
+    required(f, "finalInspectionNotes sharpEdgesAbsent sharpProjectionsAbsent entrapmentSpacesAbsent looseBrokenComponentsAbsent rustedWeakenedComponentsAbsent siteHazardsNoted overallInspectionResult certificateReadyToIssue nonconformityNoticeRequired reinspectionRequired ownerAdvisedActions");
+    (data.temporaryFenceSections || []).forEach(({fields: item = {}}, i) => {
+      required(item, "temporaryFencingPresent buildingWorkAffectingBarrier barrierNotAlteredUnsafely", filled, "temporaryFenceSections", i);
+      if (item.temporaryFencingPresent === "Pass") required(item, "temporaryFenceSecure", assessed, "temporaryFenceSections", i);
+    });
+    (data.decommissionedPoolSections || []).forEach(({fields: item = {}}, i) =>
+      required(item, "poolClaimedDecommissioned cannotHold300mmWater convertedPoolUse registerUpdateRequired", filled, "decommissionedPoolSections", i));
+    (data.referralSections || []).forEach(({fields: item = {}}, i) =>
+      required(item, "referralType referralRecommended referralActionNoted", filled, "referralSections", i));
+  }
+
+  function sectionChecks(data, key) {
+    const checks = [];
+    const tracker = checkFactory(data, key, checks);
+    ({details:scopeChecks, barrier:barrierChecks, climbability:nczChecks, gate:gateChecks, safety:safetyChecks})[key]?.(data, tracker);
+    if (key !== "details") {
+      if (!window.qldPhysicalGaps || window.qldPhysicalReviewVersion !== 1) tracker.add(false, [], "Physical checks unavailable or out of date. Reload before finalising.", undefined, undefined, {system:true});
+      else window.qldPhysicalGaps(data, key, item => tracker.add(item.ok, item.fields, item.message, item.collection, item.index, { physical:true }));
+    }
+    return checks;
+  }
+  function sectionGaps(data, key) {
+    return sectionChecks(data, key).filter(c => !c.ok).map(c => c.label + " — " + c.message);
+  }
+
+  function findingTarget(data, finding) {
+    const field = finding.fieldName || "";
+    for (const [collection, [tab, label]] of Object.entries(collections)) {
+      const records = data[collection] || [];
+      const i = records.findIndex((r, index) => r.recordId && finding.reportGroupKey &&
+        finding.reportGroupKey.split(":")[2] === r.recordId && (r.fields || {})[field] !== undefined);
+      if (i >= 0) return {tab, collection, index:i, recordId:records[i].recordId, fields:[field], label:label + " " + (i+1)};
+      // Old finding arrays may not carry identity. Only resolve a unique match.
+      const matches = records.map((r, i) => (r.fields || {})[field] === finding.value && field in (r.fields || {}) ? i : -1).filter(i => i >= 0);
+      if (!finding.reportGroupKey && matches.length === 1) return {tab, collection, index:matches[0], recordId:records[matches[0]].recordId || "", fields:[field], label:label + " " + (matches[0]+1)};
+    }
+    return {tab: field in (data.fields || {}) ? (field.startsWith("cprSign") ? "safety" : undefined) : undefined, fields:field ? [field] : [], label:"Failed check"};
+  }
+
+  function relevantFindings(data) {
+    return (Array.isArray(data.findings) ? data.findings : []).filter(finding => {
+      const field = finding.fieldName || "";
+      if (field.startsWith("cprSign")) return signFieldApplicable(data.fields || {}, field);
+      if (field.startsWith("otherPoolSign")) {
+        const target = findingTarget(data, finding);
+        if (target.collection === "otherPoolSections") return signFieldApplicable(sectionFields(data, target.collection, target.index), field);
       }
-    }
-    if ((data.fields || {}).overallInspectionResult !== "Pass") return;
-    const rules = window.COMPLIANCE_RULE_BANK;
-    if (!Array.isArray(rules) || !rules.length) {
-      gaps.push("Rule bank unavailable. Reload before finalising.");
-      return;
-    }
-    const explicit = new Set(rules.filter(rule => !rule.category && rule.triggerValues &&
-      rule.triggerValues.includes("Fail")).map(rule => rule.field));
-    // Checklist controls introduced after the original bank use its wildcard.
-    ["barrierDoorRoute", "barrierWindowMethod", "otherPoolBarrier",
-      ...cpr.map(key => "otherPoolSign" + key)].forEach(key => explicit.add(key));
-    if ([data.fields, ...groups.map(s => s.fields)].some(fields =>
-      Object.keys(fields || {}).some(key => fields[key] === "Fail" && explicit.has(key)))) {
-      gaps.push("At least one checklist answer is Fail. Review it before recording a Pass.");
-    }
+      return true;
+    });
   }
 
   function decision(data, sections) {
     const f = data.fields || {};
-    const findings = Array.isArray(data.findings) ? data.findings : [];
+    const findings = relevantFindings(data);
     const failures = findings.filter(x => x.status !== "followup" && x.id !== "overall-result-fail" && x.fieldName !== "overallInspectionResult");
-    const gaps = [];
-    const labels = {details: "Details", barrier: "Barrier", climbability: "Climbability", gate: "Gates", safety: "Safety"};
-    sections = sections || window.getSectionCompletion(data);
+    const progress = {};
+    const issues = [];
     for (const key of Object.keys(labels)) {
-      const missing = sectionGaps(data, key);
-      if (!sections[key] || !sections[key].complete) gaps.push(labels[key] + " is incomplete.");
-      gaps.push(...missing);
+      const checks = sectionChecks(data, key);
+      progress[key] = {total:checks.length, completed:checks.filter(c => c.ok).length};
+      issues.push(...checks.filter(c => !c.ok));
+      // Explicit external completion flags remain a conservative safety net.
+      if (sections && !sections[key]?.complete && checks.every(c => c.ok))
+        issues.push({tab:key, label:labels[key], fields:[], message:labels[key] + " is incomplete."});
     }
+    const issue = (message, fields = [], tab = "safety", extra = {}) => issues.push({message, fields, tab, label:labels[tab], ...extra});
     if (!window.QLD_RULE_VERSION || data.ruleVersion !== window.QLD_RULE_VERSION || !Array.isArray(data.findings))
-      gaps.push("Reopen and review this inspection under the current rule set.");
-    checkEvidence(data, gaps);
+      issue("Reopen and review this inspection under the current rule set.", [], "details", {system:true});
+    const groups = window.getAllDynamicSections(data);
+    if (window.qldPhotoConflict) {
+      const conflict = (photos, recordId) => Array.isArray(photos) && photos.some(photo => window.qldPhotoConflict(photo, data, recordId));
+      if (groups.some(section => conflict(section.photos, section.recordId)) || Object.values(data.photos || {}).some(photos => conflict(photos)))
+        issue("Check photo ownership, inspection stamps and component IDs. Conflicting evidence is excluded from the guide.", [], "details", {system:true});
+    }
     const pass = f.overallInspectionResult === "Pass";
     const fail = f.overallInspectionResult === "Fail";
-    if (pass && failures.length && !gaps.some(msg => msg.startsWith("At least one checklist"))) gaps.push("Resolve " + failures.length + " failed check(s) or change the result to Fail.");
-    if (!pass && !fail) gaps.push("Record the inspector’s decision.");
-    if (pass && (f.certificateReadyToIssue !== "Yes" || f.nonconformityNoticeRequired !== "No" ||
-        f.reinspectionRequired !== "No" || f.extremeDanger === "Yes"))
-      gaps.push("Resolve conflicting certificate, notice, reinspection or danger answers before a Pass.");
-    if (fail) {
-      if (f.certificateReadyToIssue !== "No") gaps.push("A failed inspection cannot be marked certificate ready.");
-      if (!failures.length) gaps.push("Record the failed checks underlying this outcome.");
-      if (f.nonconformityNoticeRequired !== "Yes" &&
-          !(f.nonconformityNoticeRequired === "No" && documentedException(f)))
-        gaps.push("Record the required notice or document the applicable exception in Official documents and follow-up.");
+    if (pass) {
+      const rules = window.COMPLIANCE_RULE_BANK;
+      if (!Array.isArray(rules) || !rules.length) issue("Rule bank unavailable. Reload before finalising.", [], "details", {system:true});
+      else {
+        const explicit = new Set(rules.filter(rule => !rule.category && rule.triggerValues?.includes("Fail")).map(rule => rule.field));
+        ["barrierDoorRoute", "barrierWindowMethod", "otherPoolBarrier", ...cpr.map(key => "otherPoolSign" + key)].forEach(key => explicit.add(key));
+        const inspect = (values, target = {}) => {
+          for (const field of Object.keys(values || {})) {
+            if (values[field] === "Fail" && explicit.has(field) && signFieldApplicable(values, field))
+              issue("Failed check conflicts with the proposed Pass. Review the check or record a Fail.", [field], target.tab || "safety", {...target, fields:[field], kind:"conflict"});
+          }
+        };
+        inspect(f, {tab:undefined, label:"Failed check"});
+        for (const [collection, [tab,label]] of Object.entries(collections)) (data[collection] || []).forEach((r,i) =>
+          inspect(r.fields, {tab, collection, index:i, recordId:r.recordId || "", label:label + " " + (i+1)}));
+      }
+      failures.forEach(finding => {
+        const target = findingTarget(data, finding);
+        if (!issues.some(c => c.kind === "conflict" && c.fields[0] === finding.fieldName &&
+          (c.recordId || "") === (target.recordId || "") && c.index === target.index))
+          issue("Failed check conflicts with the proposed Pass: " + (finding.field || finding.issue || finding.fieldName || "review finding") + ".", target.fields, target.tab || "safety", {...target, kind:"conflict"});
+      });
     }
-    return { gaps: [...new Set(gaps)], failures, canPass: pass && !gaps.length, canFinalize: (pass || fail) && !gaps.length };
+    if (!pass && !fail) issue("Record the inspector’s decision.", ["overallInspectionResult"]);
+    if (pass) {
+      for (const [field, value] of Object.entries({certificateReadyToIssue:"Yes", nonconformityNoticeRequired:"No", reinspectionRequired:"No"}))
+        if (f[field] !== value) issue("Resolve conflicting outcome answer before a Pass.", [field]);
+      if (f.extremeDanger === "Yes") issue("Resolve extreme danger before recording a Pass.", ["extremeDanger"]);
+    }
+    if (fail) {
+      if (f.certificateReadyToIssue !== "No") issue("A failed inspection cannot be marked certificate ready.", ["certificateReadyToIssue"]);
+      if (!failures.length) issue("Record the failed checks underlying this outcome.", ["overallInspectionResult"]);
+      if (f.nonconformityNoticeRequired !== "Yes" && !(f.nonconformityNoticeRequired === "No" && documentedException(f)))
+        issue("Record the required notice or document the applicable exception.", ["nonconformityNoticeRequired", "noticePath", "repairNotes"]);
+    }
+    const gaps = [...new Set(issues.map(c => c.label + " — " + c.message))];
+    return {gaps, issues, progress, failures, canPass:pass && !issues.length, canFinalize:(pass || fail) && !issues.length};
   }
 
   // Work with civil dates, independent of the device timezone or DST. The
@@ -347,6 +504,7 @@
     const f = {};
     for (const el of document.querySelectorAll("#safety [data-save], [name=inspectionDate], [name=multiplePools], [name=approvalReference]"))
       f[el.name] = el.value;
+    if (window.qldRefreshSignUI) window.qldRefreshSignUI();
     other.hidden = f.multiplePools !== "Yes" && !other.querySelector(".other-pool-card");
     document.getElementById("dangerAction").hidden = f.extremeDanger !== "Yes";
     const diary = document.getElementById("qldDiary");
@@ -363,13 +521,14 @@
     const heading = document.createElement("h3");
     heading.textContent = result.canFinalize ? "Customer guide ready for review" : "Draft — review before finalising";
     panel.appendChild(heading);
-    showList(panel, "Outstanding checks", result.gaps);
+    if (window.qldRenderReviewIssues) window.qldRenderReviewIssues(panel, data, result);
+    else showList(panel, "Outstanding checks", result.gaps);
     const tasks = data.findings.filter(x => x.status === "followup").map(x => x.issue || x.field);
     showList(panel, "Advice and follow-up", [...new Set(tasks)]);
     showList(panel, "Diary reminders · verify dates and local holidays", reminders(data.fields));
   };
 
-  Object.assign(window, { qldSectionGaps: sectionGaps, qldDecision: decision, qldReminders: reminders, refreshQldWorkflow });
+  Object.assign(window, { qldSectionGaps: sectionGaps, qldSectionChecks: sectionChecks, qldSignFieldApplicable: signFieldApplicable, qldDecision: decision, qldReminders: reminders, refreshQldWorkflow });
   document.addEventListener("DOMContentLoaded", function () {
     document.getElementById("addOtherPool").addEventListener("click", function () {
       window.addOtherPoolSection();
